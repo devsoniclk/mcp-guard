@@ -1,0 +1,8 @@
+{
+  "allow_tools": ["read_file", "list_directory", "search_*", "git_*"],
+  "deny_tools": ["git_push", "*delete*"],
+  "require_confirm": ["write_file"],
+  "redact_secrets": true,
+  "injection": "flag",
+  "rate_limit_per_min": 30
+}
