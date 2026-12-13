@@ -14,6 +14,7 @@ mcp-guard blocks that. It checks every tool call going in and every result comin
 
 ```bash
 git clone https://github.com/devsoniclk/mcp-guard && cd mcp-guard
+pip install -e .
 python examples/attack_demo.py
 ```
 
