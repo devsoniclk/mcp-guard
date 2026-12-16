@@ -29,8 +29,8 @@ client  <->  mcp-guard (policy)  <->  MCP server
 | **Tool allow/deny lists** | Glob patterns (`git_*`, `*delete*`) |
 | **Argument firewall** | Blocks `~/.ssh`, `.env`, `/etc/shadow`, `rm -rf` (in any flag order), `curl ... \| sh`, reverse shells, and your own regexes. Paths are caught with `/` or `\` separators and inside shell commands. It scans nested arguments. |
 | **Human-in-the-loop** | `require_confirm` tools are blocked unless `MCP_GUARD_CONFIRM=1` |
-| **Secret redaction** | Strips AWS, GitHub, OpenAI, Anthropic, Slack, Stripe keys, JWTs and private keys from tool *outputs* before the model sees them |
-| **Prompt-injection detection** | Flags or blocks tool output with injection phrasing, fake `<system>` tags, exfiltration requests and hidden zero-width/bidi characters |
+| **Secret redaction** | Strips AWS, GitHub, OpenAI, Anthropic, Slack, Stripe keys, JWTs and private keys from tool results, `resources/read` contents and `prompts/get` messages before the model sees them |
+| **Prompt-injection detection** | Flags or blocks tool, resource and prompt output with injection phrasing, fake `<system>` tags, exfiltration requests and hidden zero-width/bidi characters |
 | **Rate limiting** | Per-tool calls per minute, which stops runaway loops |
 | **Audit log** | Every decision is written to JSONL. Pair it with [agentlog](https://github.com/devsoniclk/agentlog) for tamper-evidence. |
 
@@ -74,6 +74,8 @@ Wrap the server command in your MCP client config:
 ```
 
 Blocked calls return a normal MCP error result (`isError: true`), so the agent sees why and can adapt instead of crashing.
+
+Results of `tools/call`, `resources/read` and `prompts/get` are all scanned. With `"injection": "block"`, a withheld resource or prompt comes back as a JSON-RPC error. JSON-RPC batches are refused with an Invalid Request error, because each call has to be checked on its own (MCP dropped batching in its 2025-06-18 revision).
 
 ## Library
 
