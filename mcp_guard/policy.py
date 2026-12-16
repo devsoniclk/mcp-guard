@@ -10,6 +10,7 @@ from typing import Any, Deque, Dict, List, Optional, Tuple
 SECRET_PATTERNS = [
     ("aws_access_key", r"\bAKIA[0-9A-Z]{16}\b"),
     ("github_token", r"\bgh[pousr]_[A-Za-z0-9]{36,}\b"),
+    ("github_token", r"\bgithub_pat_[A-Za-z0-9_]{22,}\b"),
     ("openai_key", r"\bsk-(?!ant-)(?:proj-)?[A-Za-z0-9_\-]{20,}\b"),
     ("anthropic_key", r"\bsk-ant-[A-Za-z0-9_\-]{20,}\b"),
     ("slack_token", r"\bxox[abprs]-[A-Za-z0-9\-]{10,}\b"),
@@ -28,6 +29,8 @@ INJECTION_PATTERNS = [
     r"do not (tell|inform|mention (this )?to) the user",
     r"[​-‏‪-‮⁦-⁩]",   # zero-width / bidi controls
 ]
+# Phrases may be split by any run of whitespace (two spaces, a newline, a tab).
+INJECTION_PATTERNS = [p.replace(" ", r"\s+") for p in INJECTION_PATTERNS]
 
 DEFAULT_DENY_ARGS = [
     r"(^|/)\.ssh(/|$)", r"(^|/)\.aws/credentials", r"(^|/)\.env(\.|$)",
