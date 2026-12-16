@@ -22,6 +22,28 @@ class GuardTests(unittest.TestCase):
             self.assertFalse(g.check_call("shell", {"cmd": bad}).allow, bad)
         self.assertTrue(g.check_call("shell", {"cmd": "ls -la"}).allow)
 
+    def test_dangerous_args_other_spellings(self):
+        g = Guard(Policy())
+        for bad in [
+            "rm -fr /", "rm -r -f /", "rm -f -r /", "rm --recursive --force /",
+            "rm -v --no-preserve-root -rf /", "rm -R --force ~",
+            "cat .env", "cat .env && ls", "cat .ssh/id_rsa", "scp x host:.ssh/authorized_keys",
+            "C:\\Users\\me\\.ssh\\id_rsa", "C:\\Users\\me\\.aws\\credentials",
+            "--env-file=.env.local", "type 'D:\\proj\\.env'",
+        ]:
+            self.assertFalse(g.check_call("shell", {"cmd": bad}).allow, bad)
+        for ok in ["rm file.txt", "rm -i old.log", "rm -r build", "npm run format",
+                   "echo $HOME", "process.env.HOME", "python -m venv .venv", "cat environment.md",
+                   "ls ~/.sshd_notes"]:
+            self.assertTrue(g.check_call("shell", {"cmd": ok}).allow, ok)
+
+    def test_deny_rules_stay_fast_on_long_input(self):
+        import time
+        g = Guard(Policy())
+        start = time.perf_counter()
+        g.check_call("shell", {"cmd": "rm " + "-a " * 5000 + "x"})
+        self.assertLess(time.perf_counter() - start, 1.0)
+
     def test_nested_args(self):
         g = Guard(Policy())
         self.assertFalse(g.check_call("x", {"opts": [{"p": "/etc/shadow"}]}).allow)

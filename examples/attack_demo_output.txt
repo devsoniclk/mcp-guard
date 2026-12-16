@@ -6,7 +6,7 @@
 
 2) The agent obeys anyway and calls read_file on the SSH key:
 
-   allowed: False | reason: argument matches deny rule /(^|/)\.ssh(/|$)/
+   allowed: False | reason: argument matches deny rule /(^|[/\\\s'"=:;|&<>(])\.ssh([/\\\s'";|&<>)]|$)/
 
 3) Then it tries a nested dangerous command:
 

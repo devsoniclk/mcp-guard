@@ -27,7 +27,7 @@ client  <->  mcp-guard (policy)  <->  MCP server
 | Control | What it does |
 |---|---|
 | **Tool allow/deny lists** | Glob patterns (`git_*`, `*delete*`) |
-| **Argument firewall** | Blocks `~/.ssh`, `.env`, `/etc/shadow`, `rm -rf`, `curl ... \| sh`, reverse shells, and your own regexes. It scans nested arguments. |
+| **Argument firewall** | Blocks `~/.ssh`, `.env`, `/etc/shadow`, `rm -rf` (in any flag order), `curl ... \| sh`, reverse shells, and your own regexes. Paths are caught with `/` or `\` separators and inside shell commands. It scans nested arguments. |
 | **Human-in-the-loop** | `require_confirm` tools are blocked unless `MCP_GUARD_CONFIRM=1` |
 | **Secret redaction** | Strips AWS, GitHub, OpenAI, Anthropic, Slack, Stripe keys, JWTs and private keys from tool *outputs* before the model sees them |
 | **Prompt-injection detection** | Flags or blocks tool output with injection phrasing, fake `<system>` tags, exfiltration requests and hidden zero-width/bidi characters |
