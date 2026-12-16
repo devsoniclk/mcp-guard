@@ -73,6 +73,25 @@ Wrap the server command in your MCP client config:
 }
 ```
 
+### Argument schemas
+
+`arg_schemas` maps a tool name or glob to a JSON Schema its arguments must match. Calls that don't match are blocked. An exact name wins over a glob; otherwise the first matching glob applies, and tools with no schema are unaffected.
+
+```json
+{
+  "arg_schemas": {
+    "read_file": {
+      "type": "object",
+      "required": ["path"],
+      "properties": {"path": {"type": "string", "pattern": "^/workspace/"}},
+      "additionalProperties": false
+    }
+  }
+}
+```
+
+To stay dependency-free, mcp-guard checks a subset of JSON Schema: `type`, `enum`, `const`, `pattern`, `minLength`, `maxLength`, `minimum`, `maximum`, `required`, `properties`, `additionalProperties`, `items`, `minItems` and `maxItems`. A schema using any other keyword (such as `oneOf` or `format`) is refused at startup rather than half-enforced. `pattern` is matched with Python's `re.search`.
+
 Blocked calls return a normal MCP error result (`isError: true`), so the agent sees why and can adapt instead of crashing.
 
 Results of `tools/call`, `resources/read` and `prompts/get` are all scanned. With `"injection": "block"`, a withheld resource or prompt comes back as a JSON-RPC error. JSON-RPC batches are refused with an Invalid Request error, because each call has to be checked on its own (MCP dropped batching in its 2025-06-18 revision).
@@ -93,7 +112,7 @@ Pattern-based defences reduce risk but don't eliminate it. Determined injection 
 
 - [ ] Streamable HTTP transport
 - [ ] LLM-based injection classifier (optional, pluggable)
-- [ ] Per-tool argument schemas (JSON Schema allowlists)
+- [x] Per-tool argument schemas (a JSON Schema subset)
 - [ ] Taint tracking: block writes or network calls after reading untrusted content
 
 ## License
