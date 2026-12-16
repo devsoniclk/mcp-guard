@@ -147,6 +147,13 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(to_server.getvalue(), "")
         self.assertEqual(json.loads(to_client.getvalue())["error"]["code"], -32600)
 
+    def test_null_request_ids_are_refused(self):
+        proxy, to_server, to_client = self._proxy()
+        proxy.handle_client({"jsonrpc": "2.0", "id": None, "method": "tools/call",
+                             "params": {"name": "read_file", "arguments": {}}}, to_server, to_client)
+        self.assertEqual(to_server.getvalue(), "")
+        self.assertEqual(json.loads(to_client.getvalue())["error"]["code"], -32600)
+
     def test_batched_server_responses_are_still_filtered(self):
         proxy, to_server, to_client = self._proxy()
         proxy.handle_client({"jsonrpc": "2.0", "id": 9, "method": "tools/call",

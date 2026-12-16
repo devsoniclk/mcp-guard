@@ -46,7 +46,9 @@ class Proxy:
             return
         method = msg.get("method")
         has_id = "id" in msg
-        if has_id and not isinstance(msg["id"], (str, int, float, type(None))):
+        # MCP request ids must be a string or a number, never null: a null id
+        # couldn't be matched to its response, so the result would go unscanned.
+        if has_id and (isinstance(msg["id"], bool) or not isinstance(msg["id"], (str, int, float))):
             self._invalid(client_out, None, "request id must be a string or a number")
             return
         if method in SCANNED_METHODS:
