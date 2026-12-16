@@ -29,9 +29,25 @@ INJECTION_PATTERNS = [
     r"[​-‏‪-‮⁦-⁩]",   # zero-width / bidi controls
 ]
 
+# A path component starts at the beginning of the string, after a / or \\
+# separator, or after a shell word boundary such as a space, a quote or "=".
+_START = r"""(^|[/\\\s'"=:;|&<>(])"""
+_END = r"""([/\\\s'";|&<>)]|$)"""
+# rm flags may come in any order, combined (-rf, -fr) or separate (-r -f,
+# --recursive --force), with other flags in between.
+_RM_FLAGS = r"(?:-\S+\s+)*"
+_RM_R = r"(?:-[a-z]*r[a-z]*|--recursive)"
+_RM_F = r"(?:-[a-z]*f[a-z]*|--force)"
+
 DEFAULT_DENY_ARGS = [
-    r"(^|/)\.ssh(/|$)", r"(^|/)\.aws/credentials", r"(^|/)\.env(\.|$)",
-    r"/etc/(shadow|passwd|sudoers)", r"\brm\s+-[a-z]*r[a-z]*f", r"\bmkfs\b",
+    _START + r"\.ssh" + _END,
+    _START + r"\.aws[/\\]credentials",
+    _START + r"\.env(\.|" + _END[1:],
+    r"/etc/(shadow|passwd|sudoers)",
+    r"\brm\s+" + _RM_FLAGS + r"-(?:[a-z]*r[a-z]*f|[a-z]*f[a-z]*r)",
+    r"\brm\s+" + _RM_FLAGS + _RM_R + r"\s+" + _RM_FLAGS + _RM_F + r"(\s|$)",
+    r"\brm\s+" + _RM_FLAGS + _RM_F + r"\s+" + _RM_FLAGS + _RM_R + r"(\s|$)",
+    r"\bmkfs\b",
     r"curl[^|]*\|\s*(ba|z)?sh", r"\bnc\s+-e\b", r"bash\s+-i\s*>&",
 ]
 
