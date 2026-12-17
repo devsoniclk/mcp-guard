@@ -7,6 +7,8 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
+from .schema import check_schema, validate
+
 SECRET_PATTERNS = [
     ("aws_access_key", r"\bAKIA[0-9A-Z]{16}\b"),
     ("github_token", r"\bgh[pousr]_[A-Za-z0-9]{36,}\b"),
@@ -64,6 +66,9 @@ class Policy:
     injection: str = "flag"            # off | flag | block
     rate_limit_per_min: int = 0        # 0 = unlimited, per tool
     require_confirm: List[str] = field(default_factory=list)   # tools blocked unless MCP_GUARD_CONFIRM
+    # tool name or glob -> JSON Schema (subset) its arguments must match.
+    # An exact name wins over a glob; otherwise the first matching glob is used.
+    arg_schemas: Dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: Optional[str]) -> "Policy":
@@ -87,6 +92,8 @@ class Guard:
         self._secrets = [(n, re.compile(r)) for n, r in SECRET_PATTERNS]
         self._inj = [re.compile(r, re.I) for r in INJECTION_PATTERNS]
         self._calls: Dict[str, Deque[float]] = defaultdict(deque)
+        for name, schema in policy.arg_schemas.items():
+            check_schema(schema, f"arg_schemas[{name!r}]")
 
     # ---- requests ---------------------------------------------------------
     def check_call(self, tool: str, args: Any, now: Optional[float] = None) -> Decision:
@@ -100,6 +107,11 @@ class Guard:
             for rx in self._deny_args:
                 if rx.search(s):
                     return Decision(False, f"argument matches deny rule /{rx.pattern}/")
+        schema = self._schema_for(tool)
+        if schema is not None:
+            why = validate({} if args is None else args, schema)
+            if why:
+                return Decision(False, f"arguments rejected by schema: {why}")
         if self.p.rate_limit_per_min:
             now = time.time() if now is None else now
             q = self._calls[tool]
@@ -109,6 +121,15 @@ class Guard:
                 return Decision(False, f"rate limit {self.p.rate_limit_per_min}/min exceeded for '{tool}'")
             q.append(now)
         return Decision(True)
+
+    def _schema_for(self, tool: str) -> Any:
+        schemas = self.p.arg_schemas
+        if tool in schemas:
+            return schemas[tool]
+        for pattern, schema in schemas.items():
+            if fnmatch.fnmatchcase(tool, pattern):
+                return schema
+        return None
 
     # ---- responses --------------------------------------------------------
     def redact(self, text: str) -> Tuple[str, List[str]]:
