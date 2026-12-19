@@ -12,7 +12,17 @@ Streamable HTTP binding, and who is allowed to initiate a request. This page is
 what mcp-guard does today, and where it does not match.
 
 Nothing here is fixed yet. Each gap below is filed as its own issue, worst
-first.
+first:
+
+| Gap | Issue |
+|---|---|
+| 1. No request metadata or `MCP-Protocol-Version` | #9 |
+| 2. `subscriptions/listen` stalls the proxy | #10 |
+| 3. Server-initiated requests instead of MRTR input requests | #11 |
+| 4. Error codes in the legacy sub-range | #12 |
+| 5. Cancellation over Streamable HTTP | #13 |
+| 6. `resultType` ignored | #14 |
+| 7. Non-MCP bytes on stdio dropped silently | #15 |
 
 ## What mcp-guard does, and conforms on
 
