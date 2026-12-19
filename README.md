@@ -102,6 +102,14 @@ Listings (`tools/list`, `resources/list`, `prompts/list`) are scanned too. Tool,
 
 Messages the server sends on its own initiative are scanned as well: `sampling/createMessage` and `elicitation/create` requests, and notifications such as `notifications/message`. A server can put text there that the host model reads, and no client request announced them, so they get the same treatment as a result. With `"injection": "block"` a suspicious request is withheld and answered with a JSON-RPC error, so the server is not left waiting for a reply it will never get.
 
+### Check a policy before you rely on it
+
+```bash
+mcp-guard --check-policy --policy policy.json
+```
+
+It loads the file, enforces the same checks startup does, prints what the policy will actually do and exits 0, or prints the problem and exits 2. Useful as a step in CI or a pre-commit hook, where starting a server makes no sense.
+
 ## When the server dies
 
 If the server exits before answering, every request still waiting gets a JSON-RPC error (`[mcp-guard] the server closed its output before answering`) instead of hanging, a request that can no longer be sent is answered the same way, and mcp-guard exits with the server's own exit code.

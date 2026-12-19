@@ -320,6 +320,32 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 3)
         self.assertNotIn("Traceback", proc.stderr)
 
+    def test_check_policy_reports_what_a_file_enforces(self):
+        import contextlib
+        import io
+        from mcp_guard.cli import main
+        path = self._policy_file({"allow_tools": ["read_file"], "injection": "block",
+                                  "rate_limit_per_min": 5})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(["--check-policy", "--policy", path])
+        text = out.getvalue()
+        self.assertEqual(code, 0)
+        self.assertIn(f"{path}: ok", text)
+        self.assertIn("injection:     block", text)
+        self.assertIn("rate limit:    5", text)
+
+    def test_check_policy_explains_a_bad_file(self):
+        import contextlib
+        import io
+        from mcp_guard.cli import main
+        path = self._policy_file({"injection": "blockk"})
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = main(["--check-policy", "--policy", path])
+        self.assertEqual(code, 2)
+        self.assertIn("injection", err.getvalue())
+
     def test_end_to_end_proxy(self):
         env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))
         proc = subprocess.run(
