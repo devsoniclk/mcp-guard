@@ -50,9 +50,17 @@ LISTING_METHODS = ("tools/list", "resources/list", "prompts/list")
 LISTING_KEYS = ("tools", "resources", "prompts", "resourceTemplates")
 
 INJECTION_MODES = ("off", "flag", "block")
+TAINT_MODES = ("block", "flag")
+TAINT_KEYS = {"sources", "sinks", "ttl_seconds", "mode"}
 LIST_FIELDS = ("allow_tools", "deny_tools", "deny_args", "require_confirm")
 POLICY_FIELDS = set(LIST_FIELDS) | {
-    "redact_secrets", "injection", "rate_limit_per_min", "arg_schemas"}
+    "redact_secrets", "injection", "rate_limit_per_min", "arg_schemas", "taint"}
+
+# Defaults for the taint rule: what counts as untrusted content coming in, and
+# what must not happen while it is in play.
+DEFAULT_TAINT_SOURCES = ["fetch*", "read_url", "browse*", "web_*", "http_get", "resources/read"]
+DEFAULT_TAINT_SINKS = ["write*", "edit*", "delete*", "bash", "shell", "exec*", "run_*", "http_*"]
+DEFAULT_TAINT_TTL = 300
 
 
 class PolicyError(ValueError):
@@ -84,6 +92,11 @@ class Policy:
     # tool name or glob -> JSON Schema (subset) its arguments must match.
     # An exact name wins over a glob; otherwise the first matching glob is used.
     arg_schemas: Dict[str, Any] = field(default_factory=dict)
+    # Taint tracking: once a source has returned untrusted content, sinks are
+    # blocked (or only flagged) until ttl_seconds have passed. Off by default,
+    # because which tools read untrusted content is a property of the servers a
+    # person actually runs.
+    taint: Optional[Dict[str, Any]] = None
 
     @classmethod
     def load(cls, path: Optional[str]) -> "Policy":
@@ -134,6 +147,31 @@ class Policy:
                 re.compile(rule, re.I)
             except re.error as exc:
                 raise PolicyError(f"{where}.deny_args[{i}] is not a valid regex: {exc}") from None
+        if self.taint is not None:
+            self.check_taint(where)
+
+    def check_taint(self, where: str = "policy") -> None:
+        taint = self.taint
+        if not isinstance(taint, dict):
+            raise PolicyError(f"{where}.taint must be an object")
+        unknown = sorted(set(taint) - TAINT_KEYS)
+        if unknown:
+            near = difflib.get_close_matches(unknown[0], sorted(TAINT_KEYS), n=1)
+            hint = f" Did you mean {near[0]!r}?" if near else ""
+            raise PolicyError(f"{where}.taint has unknown key(s): {', '.join(unknown)}.{hint}"
+                              f" Known keys: {', '.join(sorted(TAINT_KEYS))}.")
+        for name in ("sources", "sinks"):
+            if name in taint:
+                value = taint[name]
+                if not isinstance(value, list) or not value \
+                        or not all(isinstance(v, str) and v for v in value):
+                    raise PolicyError(f"{where}.taint.{name} must be a non-empty list of strings")
+        if "ttl_seconds" in taint:
+            ttl = taint["ttl_seconds"]
+            if isinstance(ttl, bool) or not isinstance(ttl, int) or ttl <= 0:
+                raise PolicyError(f"{where}.taint.ttl_seconds must be a whole number above 0")
+        if taint.get("mode", "block") not in TAINT_MODES:
+            raise PolicyError(f"{where}.taint.mode must be one of {', '.join(TAINT_MODES)}")
 
 
 
@@ -141,6 +179,7 @@ class Policy:
 class Decision:
     allow: bool
     reason: str = ""
+    warning: str = ""      # allowed, but the caller should say something about it
 
 
 class Guard:
@@ -152,8 +191,49 @@ class Guard:
         self._secrets = [(n, re.compile(r)) for n, r in SECRET_PATTERNS]
         self._inj = [re.compile(r, re.I) for r in INJECTION_PATTERNS]
         self._calls: Dict[str, Deque[float]] = defaultdict(deque)
+        self._taint: Optional[Tuple[float, str]] = None   # (when, what was read)
         for name, schema in policy.arg_schemas.items():
             check_schema(schema, f"arg_schemas[{name!r}]")
+
+    # ---- taint ------------------------------------------------------------
+    def _taint_rule(self) -> Optional[Dict[str, Any]]:
+        return self.p.taint or None
+
+    def is_untrusted_source(self, label: str, method: str = "tools/call") -> bool:
+        """Whether this result brought content from outside the trust boundary."""
+        rule = self._taint_rule()
+        if rule is None:
+            return False
+        sources = rule.get("sources", DEFAULT_TAINT_SOURCES)
+        if method != "tools/call":
+            return any(fnmatch.fnmatchcase(method, g) for g in sources)
+        return any(fnmatch.fnmatchcase(label, g) for g in sources)
+
+    def mark_untrusted(self, label: str, now: Optional[float] = None) -> None:
+        """Record that untrusted content is now in this session."""
+        if self._taint_rule() is None:
+            return
+        self._taint = (time.time() if now is None else now, label)
+
+    def clear_taint(self) -> None:
+        self._taint = None
+
+    def taint_reason(self, tool: str, now: Optional[float] = None) -> Optional[str]:
+        """Why this tool is off limits right now, or None."""
+        rule = self._taint_rule()
+        if rule is None or self._taint is None:
+            return None
+        sinks = rule.get("sinks", DEFAULT_TAINT_SINKS)
+        if not any(fnmatch.fnmatchcase(tool, g) for g in sinks):
+            return None
+        when, label = self._taint
+        ttl = rule.get("ttl_seconds", DEFAULT_TAINT_TTL)
+        now = time.time() if now is None else now
+        age = now - when
+        if age >= ttl:
+            return None
+        return (f"'{tool}' writes or reaches the network, and this session read untrusted "
+                f"content from {label} {int(age)}s ago; it clears in {int(ttl - age)}s")
 
     # ---- requests ---------------------------------------------------------
     def check_call(self, tool: str, args: Any, now: Optional[float] = None) -> Decision:
@@ -180,6 +260,11 @@ class Guard:
             if len(q) >= self.p.rate_limit_per_min:
                 return Decision(False, f"rate limit {self.p.rate_limit_per_min}/min exceeded for '{tool}'")
             q.append(now)
+        taint = self.taint_reason(tool, now)
+        if taint:
+            if self.p.taint.get("mode", "block") == "flag":
+                return Decision(True, warning=taint)
+            return Decision(False, taint)
         return Decision(True)
 
     def _schema_for(self, tool: str) -> Any:

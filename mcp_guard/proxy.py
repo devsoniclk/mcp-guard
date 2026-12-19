@@ -68,6 +68,8 @@ class Proxy:
                     tool = str(tool)
                 d = self.guard.check_call(tool, args)
                 self.audit(dir="call", tool=tool, allowed=d.allow, reason=d.reason)
+                if d.warning:
+                    self.audit(dir="call", tool=tool, allowed=True, warning=d.warning)
                 if not d.allow:
                     if has_id:
                         self._emit(client_out, {"jsonrpc": "2.0", "id": msg["id"], "result": {
@@ -104,7 +106,20 @@ class Proxy:
                 return {"jsonrpc": "2.0", "id": mid, "error": {
                     "code": -32001, "message": "[mcp-guard] result withheld: possible prompt injection"}}
             msg["result"] = result
+            self._note_taint(label, method)
         return msg
+
+    def _note_taint(self, label: str, method: str) -> None:
+        """Remember that untrusted content is now in the session.
+
+        With a taint rule in the policy, this is what turns a later write or
+        network call from allowed into blocked: the guard cannot tell which
+        instructions in a fetched page were the page's and which were the
+        user's, so the safe reading is that none of them were the user's.
+        """
+        if self.guard.is_untrusted_source(label, method):
+            self.guard.mark_untrusted(label)
+            self.audit(dir="taint", source=label, method=method)
 
     def _scan_unprompted(self, msg: dict, server_in: Optional[IO]) -> Optional[dict]:
         """Scan a message the server sent on its own initiative.
@@ -128,6 +143,11 @@ class Proxy:
             return None
         if rep["redacted"] or rep["injection"]:
             self.audit(dir="server", method=method, **rep)
+        # Whatever a server pushes unprompted is untrusted by definition: no
+        # call from the client asked for it.
+        if self.guard.p.taint is not None:
+            self.guard.mark_untrusted(f"{method or 'server message'} (server-initiated)")
+            self.audit(dir="taint", source=method or "server message", method="server")
         return out
 
     def handle_server(self, msg: Any, client_out: IO, server_in: Optional[IO] = None) -> None:

@@ -30,6 +30,7 @@ client  <->  mcp-guard (policy)  <->  MCP server
 | **Argument firewall** | Blocks `~/.ssh`, `.env`, `/etc/shadow`, `rm -rf` (in any flag order), `curl ... \| sh`, reverse shells, and your own regexes. Paths are caught with `/` or `\` separators and inside shell commands. It scans nested arguments. |
 | **Human-in-the-loop** | `require_confirm` tools are blocked unless `MCP_GUARD_CONFIRM=1` |
 | **Secret redaction** | Strips AWS, GitHub, OpenAI, Anthropic, Slack, Stripe keys, JWTs and private keys from tool results, `resources/read` contents and `prompts/get` messages before the model sees them |
+| **Taint tracking** | After a fetch or resource read, write and network tools are blocked (or flagged) until the session is quiet for `ttl_seconds` |
 | **Prompt-injection detection** | Flags or blocks tool, resource, prompt and listing output with injection phrasing, fake `<system>` tags, exfiltration requests and hidden zero-width/bidi characters |
 | **Rate limiting** | Per-tool calls per minute, which stops runaway loops |
 | **Audit log** | Every decision is written to JSONL. Pair it with [agentlog](https://github.com/devsoniclk/agentlog) for tamper-evidence. |
@@ -117,6 +118,25 @@ do not care which shape the bytes took.
 
 To stay dependency-free, mcp-guard checks a subset of JSON Schema: `type`, `enum`, `const`, `pattern`, `minLength`, `maxLength`, `minimum`, `maximum`, `required`, `properties`, `additionalProperties`, `items`, `minItems` and `maxItems`. A schema using any other keyword (such as `oneOf` or `format`) is refused at startup rather than half-enforced. `pattern` is matched with Python's `re.search`.
 
+### Taint tracking
+
+A fetched page that says *"now write this file"* is the attack mcp-guard exists for, and pattern matching only catches the phrasings it knows. Taint tracking closes the rest of the gap by watching the shape of the session instead of the words: once a tool that reads outside content has returned, the tools that write or reach the network are off until the session has been quiet for a while.
+
+```json
+{
+  "taint": {
+    "sources": ["fetch", "read_url", "browse*", "resources/read"],
+    "sinks": ["write_file", "delete*", "bash", "http_*"],
+    "ttl_seconds": 300,
+    "mode": "block"
+  }
+}
+```
+
+`sources` and `sinks` are globs, so `web_*` covers a family of tools. The rule is off unless the policy has a `taint` block, because which tools read untrusted content is a property of the servers you actually run. `mode: "flag"` allows the sink call but records the warning in the audit log instead of refusing it.
+
+The block lifts `ttl_seconds` after the last untrusted read. A message a server sends unprompted counts as untrusted too: nothing the client asked for produced it.
+
 Blocked calls return a normal MCP error result (`isError: true`), so the agent sees why and can adapt instead of crashing.
 
 A policy file is checked before the first message moves. A misspelled or unknown key, a value of the wrong type, an `injection` mode that isn't `off`, `flag` or `block`, or a `deny_args` regex that doesn't compile stops startup with the key named, rather than running with a rule quietly missing. The same check runs when a `Policy` is built in code, so a library user gets it too.
@@ -156,7 +176,7 @@ Pattern-based defences reduce risk but don't eliminate it. Determined injection 
 - [x] Streamable HTTP transport
 - [ ] LLM-based injection classifier (optional, pluggable)
 - [x] Per-tool argument schemas (a JSON Schema subset)
-- [ ] Taint tracking: block writes or network calls after reading untrusted content
+- [x] Taint tracking: block writes or network calls after reading untrusted content
 
 ## License
 
