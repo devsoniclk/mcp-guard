@@ -98,6 +98,8 @@ per-request timeout in seconds (30 by default). Answers that arrive as an SSE
 stream are filtered exactly like a JSON body: redaction and injection detection
 do not care which shape the bytes took.
 
+`subscriptions/listen` is the one request whose answer is a stream that stays open. It is read on its own thread, so the connection keeps working while a subscription is live, and closing mcp-guard ends the stream.
+
 Each request carries the metadata headers the current revision requires:
 `MCP-Protocol-Version` (taken from the client's `_meta` when it sent one, so the
 header and the body cannot disagree, and from `--protocol-version` otherwise),

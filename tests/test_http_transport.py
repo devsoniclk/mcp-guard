@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -42,6 +43,23 @@ class FakeServer:
                 length = int(self.headers.get("content-length") or 0)
                 msg = json.loads(self.rfile.read(length) or b"{}")
                 fake.calls.append(msg)
+                if msg.get("method") in ("subscriptions/listen",) and fake.mode == "listen":
+                    self.send_response(200)
+                    self.send_header("content-type", "text/event-stream")
+                    self.end_headers()
+                    try:
+                        for i in range(2):
+                            note = {"jsonrpc": "2.0", "method": "notifications/tools/list_changed",
+                                    "params": {"n": i}}
+                            self.wfile.write(("data: " + json.dumps(note) + "\n\n").encode())
+                            self.wfile.flush()
+                        while True:      # a real subscription stays open
+                            self.wfile.write(b": keep-alive\n\n")
+                            self.wfile.flush()
+                            time.sleep(0.05)
+                    except (BrokenPipeError, OSError):
+                        return
+                    return
                 fake.session_headers.append(self.headers.get("mcp-session-id"))
                 # HTTP header names are case-insensitive; keep them lower-case so
                 # an assertion cannot depend on how the client capitalised them.
@@ -235,6 +253,37 @@ class HttpTransportTests(unittest.TestCase):
         transport = HttpTransport(server.url, headers={"MCP-Protocol-Version": "2025-06-18"})
         transport.send({"jsonrpc": "2.0", "id": 27, "method": "tools/list"})
         self.assertEqual(server.headers_seen[0].get("mcp-protocol-version"), "2025-06-18")
+
+    def test_a_subscription_stream_does_not_block_the_connection(self):
+        server = self.server(mode="listen")
+        got = []
+        transport = HttpTransport(server.url, timeout=5)
+        transport.on_message = got.append
+        started = time.monotonic()
+        transport.send({"jsonrpc": "2.0", "id": 30, "method": "subscriptions/listen", "params": {}})
+        self.assertLess(time.monotonic() - started, 2.0, "the listen request must not block")
+
+        transport.send({"jsonrpc": "2.0", "id": 31, "method": "tools/call",
+                        "params": {"name": "x", "arguments": {}}})
+        self.assertIn(31, [m.get("id") for m in got], "a later request must still be answered")
+
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and len([m for m in got if "id" not in m]) < 2:
+            time.sleep(0.05)
+        notes = [m for m in got if "id" not in m]
+        self.assertGreaterEqual(len(notes), 2, "notifications on the stream must be delivered")
+        transport.close()
+
+    def test_closing_ends_an_open_stream(self):
+        server = self.server(mode="listen")
+        transport = HttpTransport(server.url, timeout=5)
+        transport.send({"jsonrpc": "2.0", "id": 32, "method": "subscriptions/listen", "params": {}})
+        self.assertEqual(len(transport._streams), 1)
+        transport.close()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and transport._streams:
+            time.sleep(0.05)
+        self.assertEqual(transport._streams, [], "close() must stop the stream")
 
     def test_the_cli_refuses_http_without_a_url(self):
         env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))

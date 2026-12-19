@@ -11,6 +11,7 @@ Standard library only, like the rest of mcp-guard.
 """
 import base64
 import json
+import threading
 import urllib.error
 import urllib.request
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -21,6 +22,9 @@ CURRENT_PROTOCOL_VERSION = "2026-07-28"
 
 # Requests that name something, and so carry Mcp-Name.
 NAMED_METHODS = ("tools/call", "resources/read", "prompts/get")
+
+# Requests whose answer is a stream that stays open, not a single reply.
+STREAMING_METHODS = ("subscriptions/listen",)
 
 # A header value outside visible ASCII, padded with whitespace, or already
 # shaped like the sentinel, travels Base64-encoded.
@@ -59,6 +63,9 @@ class HttpTransport:
         self._pending_methods: Dict[Any, str] = {}
         # tool name -> [(property path, header name)] from x-mcp-header.
         self._tool_headers: Dict[str, List[Tuple[Tuple[str, ...], str]]] = {}
+        # Open notification streams, so close() can end them.
+        self._streams: List[Any] = []
+        self._stream_lock = threading.Lock()
 
     # -- the file-like side the proxy writes to -----------------------------
     # The proxy treats whatever it forwards to as a stream, so this accepts a
@@ -79,6 +86,13 @@ class HttpTransport:
 
     def close(self) -> None:
         self._buffer.clear()
+        with self._stream_lock:
+            streams, self._streams = self._streams, []
+        for response in streams:
+            try:
+                response.close()
+            except OSError:
+                pass
 
     # -- the wire -----------------------------------------------------------
     def request_headers(self, msg: Any) -> Dict[str, str]:
@@ -152,17 +166,7 @@ class HttpTransport:
         )
         self.sent += 1
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                session = response.headers.get("mcp-session-id")
-                if session:
-                    self.session_id = session
-                ctype = (response.headers.get("content-type") or "").split(";")[0].strip().lower()
-                if ctype == "text/event-stream":
-                    self._read_sse(response)
-                else:
-                    body = response.read()
-                    if body.strip():
-                        self._deliver_payload(body.decode("utf-8", "replace"))
+            response = urllib.request.urlopen(request, timeout=self.timeout)
         except urllib.error.HTTPError as exc:
             detail = exc.read()[:400].decode("utf-8", "replace")
             raise TransportError(f"HTTP {exc.code} from {self.url}: {detail}") from None
@@ -170,6 +174,48 @@ class HttpTransport:
             raise TransportError(f"cannot reach {self.url}: {exc.reason}") from None
         except (TimeoutError, OSError) as exc:
             raise TransportError(f"request to {self.url} failed: {exc}") from None
+
+        session = response.headers.get("mcp-session-id")
+        if session:
+            self.session_id = session
+        if method in STREAMING_METHODS:
+            # The answer is a stream that stays open for as long as the
+            # subscription lasts. Reading it here would block every later
+            # message on the connection, so it is read on its own thread.
+            self._open_stream(response)
+            return
+        try:
+            with response:
+                ctype = (response.headers.get("content-type") or "").split(";")[0].strip().lower()
+                if ctype == "text/event-stream":
+                    self._read_sse(response)
+                else:
+                    body = response.read()
+                    if body.strip():
+                        self._deliver_payload(body.decode("utf-8", "replace"))
+        except (TimeoutError, OSError) as exc:
+            raise TransportError(f"reading the answer from {self.url} failed: {exc}") from None
+
+    def _open_stream(self, response) -> None:
+        """Read a long-lived SSE response on its own thread."""
+        with self._stream_lock:
+            self._streams.append(response)
+
+        def pump():
+            try:
+                self._read_sse(response)
+            except (OSError, ValueError):
+                pass                      # the stream was closed, which is how it ends
+            finally:
+                with self._stream_lock:
+                    if response in self._streams:
+                        self._streams.remove(response)
+                try:
+                    response.close()
+                except OSError:
+                    pass
+
+        threading.Thread(target=pump, daemon=True).start()
 
     def _read_sse(self, response) -> None:
         data: List[str] = []
