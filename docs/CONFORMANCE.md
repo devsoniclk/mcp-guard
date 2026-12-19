@@ -17,12 +17,12 @@ first:
 | Gap | Issue |
 |---|---|
 | 1. No request metadata or `MCP-Protocol-Version` | #9 (fixed in 135ace3) |
-| 2. `subscriptions/listen` stalls the proxy | #10 |
-| 3. Server-initiated requests instead of MRTR input requests | #11 |
+| 2. `subscriptions/listen` stalls the proxy | #10 (fixed in fc301aa) |
+| 3. Server-initiated requests instead of MRTR input requests | #11 (design note: docs/design/input-requests.md) |
 | 4. Error codes in the legacy sub-range | #12 (fixed in 36c70cf) |
 | 5. Cancellation over Streamable HTTP | #13 |
-| 6. `resultType` ignored | #14 |
-| 7. Non-MCP bytes on stdio dropped silently | #15 |
+| 6. `resultType` ignored | #14 (fixed in b34de8b) |
+| 7. Non-MCP bytes on stdio dropped silently | #15 (fixed) |
 
 ## What mcp-guard does, and conforms on
 
