@@ -52,7 +52,8 @@ class HttpTransport:
                  on_message: Optional[Callable[[Any], None]] = None,
                  protocol_version: str = CURRENT_PROTOCOL_VERSION,
                  concurrent: bool = False,
-                 on_error: Optional[Callable[[Any, Exception], None]] = None):
+                 on_error: Optional[Callable[[Any, Exception], None]] = None,
+                 strict_headers: bool = False):
         self.url = url
         self.headers = dict(headers or {})
         self.timeout = timeout
@@ -63,6 +64,12 @@ class HttpTransport:
         # the next message while a request is out.
         self.concurrent = concurrent
         self.on_error = on_error
+        # Refuse a call for a tool whose schema this transport never saw, rather
+        # than sending it without the Mcp-Param-* headers its annotations may
+        # require. Off by default: letting the server enforce its own contract
+        # is easier to audit than a proxy that quietly fetches schemas.
+        self.strict_headers = strict_headers
+        self._listed_tools: set = set()
         self.session_id: Optional[str] = None
         self.sent = 0
         self._buffer: List[str] = []
@@ -167,12 +174,20 @@ class HttpTransport:
                 continue
             schema = tool.get("inputSchema")
             found = _header_annotations(schema)
+            self._listed_tools.add(tool["name"])
             if found:
                 self._tool_headers[tool["name"]] = found
 
     def send(self, msg: Any) -> None:
         headers = self.request_headers(msg)
         method = msg.get("method")
+        if self.strict_headers and method == "tools/call":
+            params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+            name = params.get("name")
+            if isinstance(name, str) and name not in self._listed_tools:
+                raise TransportError(
+                    f"tool {name!r} was never listed, so the headers its schema asks for "
+                    "are unknown; strict header mode refuses the call")
         if isinstance(method, str) and "id" in msg:
             self._pending_methods[msg["id"]] = method
             if self.concurrent:

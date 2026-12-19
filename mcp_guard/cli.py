@@ -28,6 +28,9 @@ def main(argv=None) -> int:
                    help="extra request header for the HTTP transport, repeatable")
     p.add_argument("--http-timeout", type=float, default=30.0,
                    help="HTTP request timeout in seconds (default 30)")
+    p.add_argument("--strict-headers", action="store_true",
+                   help="over HTTP, refuse a tools/call for a tool whose schema was never "
+                        "listed, instead of sending it without its Mcp-Param-* headers")
     p.add_argument("--protocol-version", default=CURRENT_PROTOCOL_VERSION,
                    help="MCP protocol version to send when a client message carries none "
                         f"(default {CURRENT_PROTOCOL_VERSION})")
@@ -72,7 +75,8 @@ def main(argv=None) -> int:
     if a.transport == "http":
         return Proxy(guard, [], a.audit, a.audit_max_bytes, a.audit_keep).run_http(
             HttpTransport(a.url, headers=headers, timeout=a.http_timeout,
-                          protocol_version=a.protocol_version, concurrent=True))
+                          protocol_version=a.protocol_version, concurrent=True,
+                          strict_headers=a.strict_headers))
     return Proxy(guard, cmd, a.audit, a.audit_max_bytes, a.audit_keep).run()
 
 

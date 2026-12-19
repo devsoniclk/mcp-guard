@@ -56,7 +56,7 @@ TAINT_KEYS = {"sources", "sinks", "ttl_seconds", "mode"}
 LIST_FIELDS = ("allow_tools", "deny_tools", "deny_args", "require_confirm")
 POLICY_FIELDS = set(LIST_FIELDS) | {
     "redact_secrets", "injection", "rate_limit_per_min", "arg_schemas", "taint",
-    "classifier"}
+    "classifier", "input_requests"}
 
 # Defaults for the taint rule: what counts as untrusted content coming in, and
 # what must not happen while it is in play.
@@ -65,6 +65,10 @@ DEFAULT_TAINT_SINKS = ["write*", "edit*", "delete*", "bash", "shell", "exec*", "
 DEFAULT_TAINT_TTL = 300
 
 CLASSIFIER_KEYS = {"command", "timeout_ms", "mode"}
+
+# Multi Round-Trip Requests: a call that pauses for input from the client.
+INPUT_MODES = ("allow", "deny")
+INPUT_REQUEST_KEYS = {"mode", "types"}
 
 
 class PolicyError(ValueError):
@@ -104,6 +108,10 @@ class Policy:
     # Optional second opinion on injection, as a command that reads the text on
     # stdin and prints one JSON line: {"injection": true, "reason": "..."}.
     classifier: Optional[Dict[str, Any]] = None
+    # Multi Round-Trip Requests. Absent means transparent: an input request is
+    # passed through and only recorded. "allow" with types, or "deny", makes the
+    # proxy decide instead.
+    input_requests: Optional[Dict[str, Any]] = None
 
     @classmethod
     def load(cls, path: Optional[str]) -> "Policy":
@@ -158,6 +166,25 @@ class Policy:
             self.check_taint(where)
         if self.classifier is not None:
             self.check_classifier(where)
+        if self.input_requests is not None:
+            self.check_input_requests(where)
+
+    def check_input_requests(self, where: str = "policy") -> None:
+        spec = self.input_requests
+        if not isinstance(spec, dict):
+            raise PolicyError(f"{where}.input_requests must be an object")
+        unknown = sorted(set(spec) - INPUT_REQUEST_KEYS)
+        if unknown:
+            near = difflib.get_close_matches(unknown[0], sorted(INPUT_REQUEST_KEYS), n=1)
+            hint = f" Did you mean {near[0]!r}?" if near else ""
+            raise PolicyError(f"{where}.input_requests has unknown key(s): {', '.join(unknown)}.{hint}"
+                              f" Known keys: {', '.join(sorted(INPUT_REQUEST_KEYS))}.")
+        if spec.get("mode", "allow") not in INPUT_MODES:
+            raise PolicyError(f"{where}.input_requests.mode must be one of {', '.join(INPUT_MODES)}")
+        if "types" in spec:
+            types = spec["types"]
+            if not isinstance(types, list) or not all(isinstance(t, str) and t for t in types):
+                raise PolicyError(f"{where}.input_requests.types must be a list of method names")
 
     def check_classifier(self, where: str = "policy") -> None:
         spec = self.classifier
@@ -230,6 +257,25 @@ class Guard:
         self._taint: Optional[Tuple[float, str]] = None   # (when, what was read)
         for name, schema in policy.arg_schemas.items():
             check_schema(schema, f"arg_schemas[{name!r}]")
+
+    # ---- input requests ---------------------------------------------------
+    def input_request_verdict(self, methods: List[str]) -> Optional[str]:
+        """Why these input requests may not be delivered, or None.
+
+        No rule means transparent: the proxy passes the paused call on and only
+        records what was asked. With a rule, the proxy decides, and refusing an
+        input request means refusing the call that asked for it.
+        """
+        rule = self.p.input_requests
+        if rule is None:
+            return None
+        if rule.get("mode", "allow") == "deny":
+            return "this call paused for input, and input requests are not allowed by policy"
+        allowed = rule.get("types") or []
+        for method in methods:
+            if allowed and method not in allowed:
+                return f"input request type {method!r} is not allowed by policy"
+        return None
 
     # ---- taint ------------------------------------------------------------
     def _taint_rule(self) -> Optional[Dict[str, Any]]:

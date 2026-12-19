@@ -151,6 +151,23 @@ The patterns catch the phrasings someone thought of. If you want a model, or any
 
 The command runs with the result text on stdin, no shell, and a hard timeout, and its last stdout line is read. `mode: "block"` withholds a result the classifier flags even when `injection` is only `flag`. A classifier that crashes, times out or prints something unreadable gives no verdict: the failure goes into the audit record and the regexes still decide. mcp-guard itself makes no network calls; whatever the command does is yours to choose and to trust.
 
+### Calls that pause for input
+
+A call can come back unfinished: the server needs something from the client first, so it answers with `resultType: input_required` and the questions inside it. mcp-guard reads those questions, records which kinds were asked, and by default passes the paused call on untouched.
+
+```json
+{
+  "input_requests": {
+    "mode": "allow",
+    "types": ["elicitation/create"]
+  }
+}
+```
+
+With a rule, the proxy decides instead of passing it on. `mode: "deny"` refuses any paused call; `types` lists the only request kinds allowed through, so a server may ask the user a question but not ask the model to sample. Refusing a paused call means refusing the call that asked, because the answer is the call's own continuation. The answers a server asked for also count as untrusted content for taint tracking: they are text a server will act on.
+
+`--strict-headers` is the other half of the same trade-off, over Streamable HTTP. A tool's `Mcp-Param-*` headers come from annotations in its `tools/list` schema, and mcp-guard only learns those by watching the listing go past. In strict mode a `tools/call` for a tool it never saw listed is refused rather than sent without headers its schema may require; without the flag it is passed through and the server enforces its own contract.
+
 ### Taint tracking
 
 A fetched page that says *"now write this file"* is the attack mcp-guard exists for, and pattern matching only catches the phrasings it knows. Taint tracking closes the rest of the gap by watching the shape of the session instead of the words: once a tool that reads outside content has returned, the tools that write or reach the network are off until the session has been quiet for a while.

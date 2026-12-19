@@ -19,6 +19,29 @@ SCANNED_METHODS = ("tools/call", "resources/read", "prompts/get",
                    "tools/list", "resources/list", "prompts/list")
 
 
+WITHHELD = object()      # the caller answers with an error instead of a result
+
+
+def _input_request_methods(result: dict) -> List[str]:
+    """The method of every input request in an InputRequiredResult.
+
+    ``inputRequests`` is a map keyed by a server-assigned id; the older list
+    shape is accepted too, because being wrong about the shape should not mean
+    delivering something the policy would have refused.
+    """
+    requests = result.get("inputRequests")
+    entries: List[Any] = []
+    if isinstance(requests, dict):
+        entries = list(requests.values())
+    elif isinstance(requests, list):
+        entries = requests
+    methods = []
+    for entry in entries:
+        if isinstance(entry, dict) and isinstance(entry.get("method"), str):
+            methods.append(entry["method"])
+    return methods
+
+
 class Proxy:
     def __init__(self, guard: Guard, cmd: List[str], audit: Optional[str] = None,
                  audit_max_bytes: int = DEFAULT_MAX_BYTES, audit_keep: int = DEFAULT_KEEP):
@@ -117,6 +140,14 @@ class Proxy:
                     tool = str(tool)
                 d = self.guard.check_call(tool, args)
                 self.audit(dir="call", tool=tool, allowed=d.allow, reason=d.reason)
+                answers = params.get("inputResponses")
+                if answers is None and isinstance(args, dict):
+                    answers = args.get("inputResponses")
+                if answers and self.guard.p.taint is not None:
+                    # The answers a server asked for are text a server will act
+                    # on, on the same footing as a page it fetched.
+                    self.guard.mark_untrusted(f"answers to input requests for {tool}")
+                    self.audit(dir="taint", source=f"input responses for {tool}", method="tools/call")
                 if d.warning:
                     self.audit(dir="call", tool=tool, allowed=True, warning=d.warning)
                 if not d.allow:
@@ -156,10 +187,15 @@ class Proxy:
                                          "result withheld: possible prompt injection")
             msg["result"] = result
             self._note_taint(label, method)
-            self._note_result_type(result, label, method)
+            replacement = self._handle_result_type(result, label, method)
+            if replacement is not None:
+                if replacement is WITHHELD:
+                    return self._local_error(
+                        mid, "withheld", "the server asked for input this policy does not allow")
+                msg["result"] = replacement
         return msg
 
-    def _note_result_type(self, result: Any, label: str, method: str) -> None:
+    def _handle_result_type(self, result: Any, label: str, method: str) -> Any:
         """Record the resultType a result carries, and react to the one that matters.
 
         An absent resultType means "complete" for backwards compatibility. An
@@ -171,17 +207,27 @@ class Proxy:
         support.
         """
         if not isinstance(result, dict):
-            return
+            return None
         result_type = result.get("resultType")
         if result_type in (None, "complete"):
-            return
+            return None
         if result_type == "input_required":
-            self.audit(dir="result", method=method, target=label, result_type=result_type)
+            asked = _input_request_methods(result)
+            verdict = self.guard.input_request_verdict(asked)
+            self.audit(dir="result", method=method, target=label, result_type=result_type,
+                       input_requests=asked, allowed=verdict is None,
+                       withheld=verdict is not None, reason=verdict or "")
+            if verdict is not None:
+                if method == "tools/call":
+                    return {"content": [{"type": "text", "text": f"[mcp-guard] blocked: {verdict}"}],
+                            "isError": True}
+                return WITHHELD
             if self.guard.p.taint is not None:
                 self.guard.mark_untrusted(f"{label} (input_required)")
-            return
+            return None
         self.audit(dir="result", method=method, target=label,
                    result_type=str(result_type), unknown_result_type=True)
+        return None
 
     def _note_taint(self, label: str, method: str) -> None:
         """Remember that untrusted content is now in the session.
