@@ -1,11 +1,13 @@
 """stdio JSON-RPC proxy: client <-> mcp-guard <-> MCP server subprocess."""
 import json
+import os
 import subprocess
 import sys
 import threading
 import time
 from typing import IO, Any, Dict, List, Optional, Tuple
 
+from .audit import DEFAULT_KEEP, DEFAULT_MAX_BYTES, rotate
 from .policy import Guard
 from .transport import TransportError
 
@@ -18,10 +20,17 @@ SCANNED_METHODS = ("tools/call", "resources/read", "prompts/get",
 
 
 class Proxy:
-    def __init__(self, guard: Guard, cmd: List[str], audit: Optional[str] = None):
+    def __init__(self, guard: Guard, cmd: List[str], audit: Optional[str] = None,
+                 audit_max_bytes: int = DEFAULT_MAX_BYTES, audit_keep: int = DEFAULT_KEEP):
         self.guard = guard
         self.cmd = cmd
         self.audit_path = audit
+        self.audit_max_bytes = audit_max_bytes
+        self.audit_keep = audit_keep
+        try:
+            self._audit_size = os.path.getsize(audit) if audit else 0
+        except OSError:
+            self._audit_size = 0
         self._pending: Dict[object, Tuple[str, str]] = {}   # request id -> (method, tool or uri)
         self._lock = threading.Lock()
         self._out_lock = threading.RLock()
@@ -31,8 +40,16 @@ class Proxy:
         if not self.audit_path:
             return
         ev["ts"] = time.time()
-        with self._lock, open(self.audit_path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(ev) + "\n")
+        line = json.dumps(ev) + "\n"
+        with self._lock:
+            # Keep the file bounded. The size is tracked as it is written rather
+            # than stat'ed on every event, so a busy session does not pay for it.
+            if self.audit_max_bytes and self._audit_size + len(line) > self.audit_max_bytes:
+                if rotate(self.audit_path, self.audit_max_bytes, self.audit_keep):
+                    self._audit_size = 0
+            with open(self.audit_path, "a", encoding="utf-8") as fh:
+                fh.write(line)
+            self._audit_size += len(line)
 
     def _emit(self, stream: IO, msg: dict):
         # Re-entrant on purpose: over HTTP the answer to a message arrives inside

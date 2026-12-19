@@ -33,7 +33,7 @@ client  <->  mcp-guard (policy)  <->  MCP server
 | **Taint tracking** | After a fetch or resource read, write and network tools are blocked (or flagged) until the session is quiet for `ttl_seconds` |
 | **Prompt-injection detection** | Flags or blocks tool, resource, prompt and listing output with injection phrasing, fake `<system>` tags, exfiltration requests and hidden zero-width/bidi characters |
 | **Rate limiting** | Per-tool calls per minute, which stops runaway loops |
-| **Audit log** | Every decision is written to JSONL. Pair it with [agentlog](https://github.com/devsoniclk/agentlog) for tamper-evidence. |
+| **Audit log** | Every decision is written to JSONL, rotated by size, and readable back with `--audit-summary`. Pair it with [agentlog](https://github.com/devsoniclk/agentlog) for tamper-evidence. |
 
 Zero dependencies. Pure Python 3.9+.
 
@@ -175,6 +175,27 @@ mcp-guard --check-policy --policy policy.json
 ```
 
 It loads the file, enforces the same checks startup does, prints what the policy will actually do and exits 0, or prints the problem and exits 2. Useful as a step in CI or a pre-commit hook, where starting a server makes no sense.
+
+## The audit log
+
+`--audit audit.jsonl` records every decision as one JSON line: what was asked, whether it was allowed, why not, what was redacted, what looked like injection, and what was marked untrusted. The file rotates by size so a long-running session cannot fill a disk: `--audit-max-bytes` sets the limit (5 MB by default, `0` never rotates) and `--audit-keep` how many rotated files to keep (3).
+
+```bash
+mcp-guard --audit-summary audit.jsonl
+```
+
+```
+mcp-guard audit: audit.jsonl
+  1204 events in 2 file(s), 2026-12-19 05:00:00Z .. 2026-12-19 09:12:44Z
+  calls        1140 allowed, 34 blocked, 6 warned
+  blocked      shell 21, write_file 13
+  reasons      21 x argument matches deny rule /.../, 13 x tool 'write_file' is a write or network action...
+  redacted     github_token 9, aws_access_key 3
+  injection    4 flagged
+  taint        2 source(s) marked untrusted
+```
+
+It reads the rotated files too, and a damaged line is counted rather than aborting the report.
 
 ## When the server dies
 

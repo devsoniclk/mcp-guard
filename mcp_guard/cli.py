@@ -2,6 +2,7 @@ import argparse
 import os
 import sys
 
+from .audit import DEFAULT_KEEP, DEFAULT_MAX_BYTES, format_summary, summarize
 from .policy import Guard, Policy, PolicyError
 from .proxy import Proxy
 from .transport import HttpTransport
@@ -13,6 +14,12 @@ def main(argv=None) -> int:
                     "or mcp-guard --transport http --url <endpoint>")
     p.add_argument("--policy", help="policy JSON file")
     p.add_argument("--audit", help="append decisions to this JSONL file")
+    p.add_argument("--audit-max-bytes", type=int, default=DEFAULT_MAX_BYTES,
+                   help=f"rotate the audit file at this size (default {DEFAULT_MAX_BYTES}; 0 never rotates)")
+    p.add_argument("--audit-keep", type=int, default=DEFAULT_KEEP,
+                   help=f"rotated audit files to keep (default {DEFAULT_KEEP})")
+    p.add_argument("--audit-summary", metavar="PATH",
+                   help="print a summary of an audit log, including rotated files, and exit")
     p.add_argument("--transport", choices=("stdio", "http"), default="stdio",
                    help="how to reach the server: a local command over stdio (default) or a "
                         "remote Streamable HTTP endpoint")
@@ -26,6 +33,12 @@ def main(argv=None) -> int:
     p.add_argument("cmd", nargs=argparse.REMAINDER)
     a = p.parse_args(argv)
     cmd = a.cmd[1:] if a.cmd and a.cmd[0] == "--" else a.cmd
+    if a.audit_summary:
+        if not os.path.exists(a.audit_summary):
+            print(f"mcp-guard: no audit log at {a.audit_summary}", file=sys.stderr)
+            return 2
+        print(format_summary(summarize(a.audit_summary)))
+        return 0
     if a.check_policy:
         if not a.policy:
             p.error("--check-policy needs --policy")
@@ -54,9 +67,9 @@ def main(argv=None) -> int:
         print(f"mcp-guard: {exc}", file=sys.stderr)
         return 2
     if a.transport == "http":
-        return Proxy(guard, [], a.audit).run_http(
+        return Proxy(guard, [], a.audit, a.audit_max_bytes, a.audit_keep).run_http(
             HttpTransport(a.url, headers=headers, timeout=a.http_timeout))
-    return Proxy(guard, cmd, a.audit).run()
+    return Proxy(guard, cmd, a.audit, a.audit_max_bytes, a.audit_keep).run()
 
 
 def _header(raw: str):

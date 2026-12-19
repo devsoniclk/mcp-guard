@@ -1,0 +1,135 @@
+"""Tests for audit-log rotation and the summary command."""
+
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from mcp_guard import Guard, Policy
+from mcp_guard.audit import audit_files, format_summary, rotate, summarize
+from mcp_guard.proxy import Proxy
+
+HERE = os.path.dirname(__file__)
+
+
+def _dir():
+    return tempfile.mkdtemp(prefix="audit-test-")
+
+
+def _write(path, events):
+    with open(path, "a", encoding="utf-8") as fh:
+        for event in events:
+            fh.write(json.dumps(event) + "\n")
+
+
+class RotationTests(unittest.TestCase):
+    def test_a_small_file_is_left_alone(self):
+        path = os.path.join(_dir(), "audit.jsonl")
+        _write(path, [{"dir": "call", "ts": 1.0}])
+        self.assertFalse(rotate(path, max_bytes=10_000, keep=2))
+        self.assertEqual(audit_files(path), [path])
+
+    def test_a_file_over_the_limit_is_rotated_and_older_ones_are_dropped(self):
+        folder = _dir()
+        path = os.path.join(folder, "audit.jsonl")
+        for expected in range(1, 4):
+            _write(path, [{"dir": "call", "ts": 1.0}])
+            self.assertTrue(rotate(path, max_bytes=10, keep=2))
+            self.assertFalse(os.path.exists(path))
+        names = [os.path.basename(name) for name in audit_files(path)]
+        self.assertEqual(names, ["audit.jsonl.1", "audit.jsonl.2"])
+
+    def test_keeping_none_deletes_the_file(self):
+        path = os.path.join(_dir(), "audit.jsonl")
+        _write(path, [{"dir": "call", "ts": 1.0}])
+        self.assertTrue(rotate(path, max_bytes=5, keep=0))
+        self.assertFalse(os.path.exists(path))
+
+    def test_the_proxy_rotates_as_it_writes(self):
+        folder = _dir()
+        path = os.path.join(folder, "audit.jsonl")
+        proxy = Proxy(Guard(Policy()), [], path, audit_max_bytes=200, audit_keep=1)
+        for i in range(20):
+            proxy.audit(dir="call", tool="t", allowed=True, reason="x" * 10)
+        self.assertTrue(os.path.exists(path + ".1"))
+        self.assertFalse(os.path.exists(path + ".2"))
+        self.assertLess(os.path.getsize(path), 200)
+
+
+class SummaryTests(unittest.TestCase):
+    def test_counts_say_what_happened(self):
+        path = os.path.join(_dir(), "audit.jsonl")
+        _write(path, [
+            {"dir": "call", "tool": "read_file", "allowed": True, "ts": 100.0},
+            {"dir": "call", "tool": "shell", "allowed": False, "reason": "deny rule", "ts": 101.0},
+            {"dir": "call", "tool": "shell", "allowed": False, "reason": "deny rule", "ts": 102.0},
+            {"dir": "call", "tool": "write_file", "allowed": True, "warning": "tainted", "ts": 103.0},
+            {"dir": "result", "redacted": ["github_token"], "injection": [], "ts": 104.0},
+            {"dir": "result", "redacted": [], "injection": ["pattern"], "ts": 105.0},
+            {"dir": "taint", "source": "fetch", "ts": 106.0},
+        ])
+        summary = summarize(path)
+        self.assertEqual(summary["events"], 7)
+        self.assertEqual(summary["by_dir"]["call_allowed"], 2)
+        self.assertEqual(summary["by_dir"]["call_blocked"], 2)
+        self.assertEqual(summary["by_dir"]["call_warned"], 1)
+        self.assertEqual(summary["blocked_tools"][0], ("shell", 2))
+        self.assertEqual(summary["redacted"], [("github_token", 1)])
+        self.assertEqual(summary["by_dir"]["injection_flagged"], 1)
+        self.assertEqual(summary["by_dir"]["taint_sources"], 1)
+        text = format_summary(summary)
+        self.assertIn("2 allowed, 2 blocked, 1 warned", text)
+        self.assertIn("shell 2", text)
+        self.assertIn("github_token 1", text)
+
+    def test_rotated_files_are_counted_too(self):
+        folder = _dir()
+        path = os.path.join(folder, "audit.jsonl")
+        _write(path + ".1", [{"dir": "call", "allowed": True, "ts": 1.0}])
+        _write(path, [{"dir": "call", "allowed": False, "tool": "bash", "ts": 2.0}])
+        summary = summarize(path)
+        self.assertEqual(summary["events"], 2)
+        self.assertEqual(summary["by_dir"]["call_allowed"], 1)
+        self.assertEqual(summary["by_dir"]["call_blocked"], 1)
+
+    def test_a_damaged_line_is_counted_not_fatal(self):
+        path = os.path.join(_dir(), "audit.jsonl")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write('{"dir": "call", "allowed": true, "ts": 1.0}\n')
+            fh.write("{not json\n")
+        summary = summarize(path)
+        self.assertEqual(summary["events"], 1)
+        self.assertEqual(summary["unreadable"], 1)
+        self.assertIn("1 unreadable", format_summary(summary))
+
+    def test_an_empty_log_says_so(self):
+        path = os.path.join(_dir(), "audit.jsonl")
+        open(path, "w", encoding="utf-8").close()
+        self.assertIn("no events recorded", format_summary(summarize(path)))
+
+    def test_the_cli_prints_the_summary(self):
+        path = os.path.join(_dir(), "audit.jsonl")
+        _write(path, [{"dir": "call", "tool": "shell", "allowed": False,
+                       "reason": "deny rule", "ts": 100.0}])
+        env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))
+        proc = subprocess.run([sys.executable, "-m", "mcp_guard.cli",
+                               "--audit-summary", path],
+                              capture_output=True, text=True, timeout=30, env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("mcp-guard audit:", proc.stdout)
+        self.assertIn("0 allowed, 1 blocked", proc.stdout)
+
+    def test_the_cli_says_when_there_is_no_log(self):
+        env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))
+        proc = subprocess.run([sys.executable, "-m", "mcp_guard.cli",
+                               "--audit-summary", "/tmp/definitely-not-here.jsonl"],
+                              capture_output=True, text=True, timeout=30, env=env)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("no audit log", proc.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
