@@ -44,6 +44,10 @@ _RM_FLAGS = r"(?:-\S+\s+)*"
 _RM_R = r"(?:-[a-z]*r[a-z]*|--recursive)"
 _RM_F = r"(?:-[a-z]*f[a-z]*|--force)"
 
+# Listings: the entries a client turns into tool, resource or prompt choices.
+LISTING_METHODS = ("tools/list", "resources/list", "prompts/list")
+LISTING_KEYS = ("tools", "resources", "prompts", "resourceTemplates")
+
 DEFAULT_DENY_ARGS = [
     _START + r"\.ssh" + _END,
     _START + r"\.aws[/\\]credentials",
@@ -150,10 +154,11 @@ class Guard:
     def filter_result(self, result: Any, method: str = "tools/call") -> Tuple[Any, Dict[str, Any]]:
         """Redact secrets and scan for prompt injection in a server result.
 
-        ``method`` is the request the result answers: tools/call, resources/read
-        or prompts/get. When injection is set to block, a tools/call result is
-        replaced with an error result; for any other method the returned result
-        is None and the caller should answer with a JSON-RPC error instead.
+        ``method`` is the request the result answers: tools/call, resources/read,
+        prompts/get, or a listing. When injection is set to block, a tools/call
+        result is replaced with an error result; for any other method the
+        returned result is None and the caller should answer with a JSON-RPC
+        error instead.
         """
         report: Dict[str, Any] = {"redacted": [], "injection": []}
 
@@ -178,19 +183,47 @@ class Guard:
                     return None, report
                 out = {"content": [{"type": "text", "text": "[mcp-guard] tool output withheld: "
                                     "possible prompt injection"}], "isError": True}
+            elif method in LISTING_METHODS:
+                self._warn_listing(out, warn + "\n\n")
             elif method == "tools/call" and isinstance(out, dict) and isinstance(out.get("content"), list):
                 out["content"] = [{"type": "text", "text": warn}] + out["content"]
             else:
                 _prefix_first_text(out, warn + "\n\n")
         return out, report
 
+    def _warn_listing(self, out: Any, prefix: str) -> None:
+        """Mark only the listing entries that trip injection, not the whole list.
+
+        A poisoned description should not make its innocent neighbours look
+        suspect, so the warning goes on the entry whose own text matched.
+        """
+        marked = False
+        if isinstance(out, dict):
+            for key in LISTING_KEYS:
+                entries = out.get(key)
+                if not isinstance(entries, list):
+                    continue
+                for entry in entries:
+                    if isinstance(entry, dict) and self._looks_injected(entry):
+                        marked = _prefix_first_text(entry, prefix) or marked
+        if not marked:
+            _prefix_first_text(out, prefix)
+
+    def _looks_injected(self, o: Any) -> bool:
+        return any(rx.search(s) for s in _strings(o) for rx in self._inj)
+
 
 def _prefix_first_text(o: Any, prefix: str) -> bool:
-    """Put ``prefix`` in front of the first "text" string found, depth first."""
+    """Put ``prefix`` in front of the first "text" string found, depth first.
+
+    Listings carry no "text" field, so their "description" counts too: that is
+    the server-written prose a client shows the model.
+    """
     if isinstance(o, dict):
-        if isinstance(o.get("text"), str):
-            o["text"] = prefix + o["text"]
-            return True
+        for key in ("text", "description"):
+            if isinstance(o.get(key), str):
+                o[key] = prefix + o[key]
+                return True
         return any(_prefix_first_text(v, prefix) for v in o.values())
     if isinstance(o, list):
         return any(_prefix_first_text(v, prefix) for v in o)

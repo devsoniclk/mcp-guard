@@ -30,7 +30,7 @@ client  <->  mcp-guard (policy)  <->  MCP server
 | **Argument firewall** | Blocks `~/.ssh`, `.env`, `/etc/shadow`, `rm -rf` (in any flag order), `curl ... \| sh`, reverse shells, and your own regexes. Paths are caught with `/` or `\` separators and inside shell commands. It scans nested arguments. |
 | **Human-in-the-loop** | `require_confirm` tools are blocked unless `MCP_GUARD_CONFIRM=1` |
 | **Secret redaction** | Strips AWS, GitHub, OpenAI, Anthropic, Slack, Stripe keys, JWTs and private keys from tool results, `resources/read` contents and `prompts/get` messages before the model sees them |
-| **Prompt-injection detection** | Flags or blocks tool, resource and prompt output with injection phrasing, fake `<system>` tags, exfiltration requests and hidden zero-width/bidi characters |
+| **Prompt-injection detection** | Flags or blocks tool, resource, prompt and listing output with injection phrasing, fake `<system>` tags, exfiltration requests and hidden zero-width/bidi characters |
 | **Rate limiting** | Per-tool calls per minute, which stops runaway loops |
 | **Audit log** | Every decision is written to JSONL. Pair it with [agentlog](https://github.com/devsoniclk/agentlog) for tamper-evidence. |
 
@@ -95,6 +95,8 @@ To stay dependency-free, mcp-guard checks a subset of JSON Schema: `type`, `enum
 Blocked calls return a normal MCP error result (`isError: true`), so the agent sees why and can adapt instead of crashing.
 
 Results of `tools/call`, `resources/read` and `prompts/get` are all scanned. With `"injection": "block"`, a withheld resource or prompt comes back as a JSON-RPC error. JSON-RPC batches are refused with an Invalid Request error, because each call has to be checked on its own (MCP dropped batching in its 2025-06-18 revision).
+
+Listings (`tools/list`, `resources/list`, `prompts/list`) are scanned too. Tool, resource and prompt descriptions are written by the server and land in the model's context, so a description is as good a place to hide instructions as a tool result. In `flag` mode the warning is attached to the entries whose own text matched, not to the whole list; in `block` mode the listing is withheld.
 
 Messages the server sends on its own initiative are scanned as well: `sampling/createMessage` and `elicitation/create` requests, and notifications such as `notifications/message`. A server can put text there that the host model reads, and no client request announced them, so they get the same treatment as a result. With `"injection": "block"` a suspicious request is withheld and answered with a JSON-RPC error, so the server is not left waiting for a reply it will never get.
 

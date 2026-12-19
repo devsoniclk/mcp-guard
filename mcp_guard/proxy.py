@@ -9,7 +9,11 @@ from typing import IO, Any, Dict, List, Optional, Tuple
 from .policy import Guard
 
 # Requests whose results carry server-controlled text the model will read.
-SCANNED_METHODS = ("tools/call", "resources/read", "prompts/get")
+# Listings are here because tool, resource and prompt descriptions are written
+# by the server and end up in the model's context, where a description can
+# carry instructions just as a tool result can.
+SCANNED_METHODS = ("tools/call", "resources/read", "prompts/get",
+                   "tools/list", "resources/list", "prompts/list")
 
 
 class Proxy:
