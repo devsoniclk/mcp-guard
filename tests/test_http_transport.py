@@ -43,7 +43,9 @@ class FakeServer:
                 msg = json.loads(self.rfile.read(length) or b"{}")
                 fake.calls.append(msg)
                 fake.session_headers.append(self.headers.get("mcp-session-id"))
-                fake.headers_seen.append(dict(self.headers))
+                # HTTP header names are case-insensitive; keep them lower-case so
+                # an assertion cannot depend on how the client capitalised them.
+                fake.headers_seen.append({k.lower(): v for k, v in self.headers.items()})
                 reply = {"jsonrpc": "2.0", "id": msg.get("id"),
                          "result": {"content": [{"type": "text", "text": fake.result_text}]}}
                 if fake.mode == "sse":
@@ -142,8 +144,8 @@ class HttpTransportTests(unittest.TestCase):
         server = self.server()
         transport = HttpTransport(server.url, headers={"Authorization": "Bearer t"})
         transport.send({"jsonrpc": "2.0", "id": 7, "method": "tools/list"})
-        self.assertEqual(server.headers_seen[0].get("Authorization"), "Bearer t")
-        self.assertIn("text/event-stream", server.headers_seen[0].get("Accept", ""))
+        self.assertEqual(server.headers_seen[0].get("authorization"), "Bearer t")
+        self.assertIn("text/event-stream", server.headers_seen[0].get("accept", ""))
 
     def test_an_unreachable_server_becomes_a_transport_error(self):
         transport = HttpTransport("http://127.0.0.1:1/mcp", timeout=2)
@@ -161,6 +163,78 @@ class HttpTransportTests(unittest.TestCase):
         self.assertEqual(msg["id"], 9)
         self.assertIn("[mcp-guard]", msg["error"]["message"])
         self.assertNotIn("Traceback", proc.stderr)
+
+    def test_every_post_carries_the_protocol_version_and_method(self):
+        server = self.server()
+        transport = HttpTransport(server.url)
+        transport.send({"jsonrpc": "2.0", "id": 20, "method": "tools/list"})
+        headers = server.headers_seen[0]
+        self.assertEqual(headers.get("mcp-protocol-version"), "2026-07-28")
+        self.assertEqual(headers.get("mcp-method"), "tools/list")
+        self.assertIsNone(headers.get("mcp-name"), "tools/list names nothing")
+
+    def test_the_version_header_follows_the_body_when_the_client_sent_one(self):
+        server = self.server()
+        transport = HttpTransport(server.url, protocol_version="2026-07-28")
+        transport.send({"jsonrpc": "2.0", "id": 21, "method": "tools/list",
+                        "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2025-11-25"}}})
+        self.assertEqual(server.headers_seen[0].get("mcp-protocol-version"), "2025-11-25")
+
+    def test_a_call_carries_its_name(self):
+        server = self.server()
+        transport = HttpTransport(server.url)
+        transport.send({"jsonrpc": "2.0", "id": 22, "method": "tools/call",
+                        "params": {"name": "get_weather", "arguments": {}}})
+        self.assertEqual(server.headers_seen[0].get("mcp-name"), "get_weather")
+
+    def test_a_name_outside_ascii_travels_base64_encoded(self):
+        server = self.server()
+        transport = HttpTransport(server.url)
+        transport.send({"jsonrpc": "2.0", "id": 23, "method": "tools/call",
+                        "params": {"name": "fetch h\u00e9llo", "arguments": {}}})
+        import base64
+        expected = "=?base64?" + base64.b64encode("fetch héllo".encode()).decode() + "?="
+        self.assertEqual(server.headers_seen[0].get("mcp-name"), expected)
+
+    def test_annotated_tool_parameters_are_mirrored_into_headers(self):
+        server = self.server()
+        transport = HttpTransport(server.url)
+        listing = {"tools": [{
+            "name": "search",
+            "inputSchema": {"type": "object", "properties": {
+                "region": {"type": "string", "x-mcp-header": "Region"},
+                "filter": {"type": "object", "properties": {
+                    "tenant": {"type": "string", "x-mcp-header": "Tenant"}}},
+                "plain": {"type": "string"},
+            }},
+        }]}
+        # A tools/list result teaches the transport which arguments to mirror.
+        transport._pending_methods[24] = "tools/list"
+        transport._deliver({"jsonrpc": "2.0", "id": 24, "result": listing})
+        self.assertEqual(sorted(h for _, h in transport._tool_headers["search"]),
+                         ["Region", "Tenant"])
+        transport.send({"jsonrpc": "2.0", "id": 25, "method": "tools/call",
+                        "params": {"name": "search",
+                                   "arguments": {"region": "us-west1", "filter": {"tenant": "acme"}}}})
+        headers = server.headers_seen[-1]
+        self.assertEqual(headers.get("mcp-param-region"), "us-west1")
+        self.assertEqual(headers.get("mcp-param-tenant"), "acme")
+        self.assertNotIn("mcp-param-plain", headers)
+
+    def test_an_absent_annotated_argument_sends_no_header(self):
+        server = self.server()
+        transport = HttpTransport(server.url)
+        transport.note_tool_listing({"tools": [{"name": "search", "inputSchema": {
+            "properties": {"region": {"x-mcp-header": "Region"}}}}]})
+        transport.send({"jsonrpc": "2.0", "id": 26, "method": "tools/call",
+                        "params": {"name": "search", "arguments": {}}})
+        self.assertNotIn("mcp-param-region", server.headers_seen[-1])
+
+    def test_an_explicit_header_wins_over_the_derived_one(self):
+        server = self.server()
+        transport = HttpTransport(server.url, headers={"MCP-Protocol-Version": "2025-06-18"})
+        transport.send({"jsonrpc": "2.0", "id": 27, "method": "tools/list"})
+        self.assertEqual(server.headers_seen[0].get("mcp-protocol-version"), "2025-06-18")
 
     def test_the_cli_refuses_http_without_a_url(self):
         env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))

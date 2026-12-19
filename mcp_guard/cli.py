@@ -5,7 +5,7 @@ import sys
 from .audit import DEFAULT_KEEP, DEFAULT_MAX_BYTES, format_summary, summarize
 from .policy import Guard, Policy, PolicyError
 from .proxy import Proxy
-from .transport import HttpTransport
+from .transport import CURRENT_PROTOCOL_VERSION, HttpTransport
 
 
 def main(argv=None) -> int:
@@ -28,6 +28,9 @@ def main(argv=None) -> int:
                    help="extra request header for the HTTP transport, repeatable")
     p.add_argument("--http-timeout", type=float, default=30.0,
                    help="HTTP request timeout in seconds (default 30)")
+    p.add_argument("--protocol-version", default=CURRENT_PROTOCOL_VERSION,
+                   help="MCP protocol version to send when a client message carries none "
+                        f"(default {CURRENT_PROTOCOL_VERSION})")
     p.add_argument("--check-policy", action="store_true",
                    help="check --policy and exit without starting a server")
     p.add_argument("cmd", nargs=argparse.REMAINDER)
@@ -68,7 +71,8 @@ def main(argv=None) -> int:
         return 2
     if a.transport == "http":
         return Proxy(guard, [], a.audit, a.audit_max_bytes, a.audit_keep).run_http(
-            HttpTransport(a.url, headers=headers, timeout=a.http_timeout))
+            HttpTransport(a.url, headers=headers, timeout=a.http_timeout,
+                          protocol_version=a.protocol_version))
     return Proxy(guard, cmd, a.audit, a.audit_max_bytes, a.audit_keep).run()
 
 

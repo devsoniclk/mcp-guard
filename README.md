@@ -94,10 +94,18 @@ still goes through the policy.
 ```
 
 `--header` repeats, for whatever the server needs. `--http-timeout` sets the
-per-request timeout in seconds (30 by default). The `Mcp-Session-Id` the server
-sets is kept and sent on later requests, and answers that arrive as an SSE
+per-request timeout in seconds (30 by default). Answers that arrive as an SSE
 stream are filtered exactly like a JSON body: redaction and injection detection
 do not care which shape the bytes took.
+
+Each request carries the metadata headers the current revision requires:
+`MCP-Protocol-Version` (taken from the client's `_meta` when it sent one, so the
+header and the body cannot disagree, and from `--protocol-version` otherwise),
+`Mcp-Method`, `Mcp-Name` for `tools/call`, `resources/read` and `prompts/get`,
+and `Mcp-Param-*` for any tool parameter a server annotated with `x-mcp-header`
+in its `tools/list` schema. A name that is not safe to put in a header travels
+Base64-encoded with the `=?base64?…?=` sentinel. An explicit `--header` wins over
+a derived one.
 
 ### Argument schemas
 

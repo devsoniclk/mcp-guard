@@ -9,10 +9,33 @@ This is a stdio-to-HTTP bridge: the client still talks to mcp-guard over stdin
 and stdout, so every message passes through the same guard as a local server.
 Standard library only, like the rest of mcp-guard.
 """
+import base64
 import json
 import urllib.error
 import urllib.request
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+# The revision this transport speaks unless told otherwise. Every POST carries
+# it, and the value must match the one in the request body's _meta.
+CURRENT_PROTOCOL_VERSION = "2026-07-28"
+
+# Requests that name something, and so carry Mcp-Name.
+NAMED_METHODS = ("tools/call", "resources/read", "prompts/get")
+
+# A header value outside visible ASCII, padded with whitespace, or already
+# shaped like the sentinel, travels Base64-encoded.
+_SENTINEL_PREFIX = "=?base64?"
+_SENTINEL_SUFFIX = "?="
+
+
+def header_value(value: Any) -> str:
+    """Render a value for an Mcp-* header the way the specification requires."""
+    text = str(value)
+    safe = (bool(text) and text == text.strip()
+            and all(0x21 <= ord(ch) <= 0x7E or ch in " \t" for ch in text))
+    if safe and not (text.startswith(_SENTINEL_PREFIX) and text.endswith(_SENTINEL_SUFFIX)):
+        return text
+    return _SENTINEL_PREFIX + base64.b64encode(text.encode("utf-8")).decode("ascii") + _SENTINEL_SUFFIX
 
 
 class TransportError(RuntimeError):
@@ -22,14 +45,20 @@ class TransportError(RuntimeError):
 class HttpTransport:
     def __init__(self, url: str, headers: Optional[Dict[str, str]] = None,
                  timeout: float = 30.0,
-                 on_message: Optional[Callable[[Any], None]] = None):
+                 on_message: Optional[Callable[[Any], None]] = None,
+                 protocol_version: str = CURRENT_PROTOCOL_VERSION):
         self.url = url
         self.headers = dict(headers or {})
         self.timeout = timeout
         self.on_message = on_message
+        self.protocol_version = protocol_version
         self.session_id: Optional[str] = None
         self.sent = 0
         self._buffer: List[str] = []
+        # request id -> method, so a result can be understood in context.
+        self._pending_methods: Dict[Any, str] = {}
+        # tool name -> [(property path, header name)] from x-mcp-header.
+        self._tool_headers: Dict[str, List[Tuple[Tuple[str, ...], str]]] = {}
 
     # -- the file-like side the proxy writes to -----------------------------
     # The proxy treats whatever it forwards to as a stream, so this accepts a
@@ -52,14 +81,72 @@ class HttpTransport:
         self._buffer.clear()
 
     # -- the wire -----------------------------------------------------------
-    def send(self, msg: Any) -> None:
+    def request_headers(self, msg: Any) -> Dict[str, str]:
+        """The metadata headers this message must carry.
+
+        The version comes from the body when the client sent one, so the header
+        and the body cannot disagree, and falls back to the configured version
+        when a stdio client has no _meta of its own.
+        """
         headers = {
             "content-type": "application/json",
             "accept": "application/json, text/event-stream",
         }
-        headers.update(self.headers)
+        method = msg.get("method")
+        params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+        body_version = None
+        meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+        if isinstance(meta, dict):
+            body_version = meta.get("io.modelcontextprotocol/protocolVersion")
+        headers["MCP-Protocol-Version"] = str(body_version or self.protocol_version)
+        if isinstance(method, str):
+            headers["Mcp-Method"] = header_value(method)
+            if method in NAMED_METHODS:
+                name = params.get("name", params.get("uri", ""))
+                if name not in (None, ""):
+                    headers["Mcp-Name"] = header_value(name)
+                if method == "tools/call":
+                    headers.update(self._param_headers(str(params.get("name", "")),
+                                                       params.get("arguments")))
         if self.session_id:
             headers["mcp-session-id"] = self.session_id
+        headers.update(self.headers)      # an explicit --header wins
+        return headers
+
+    def _param_headers(self, tool: str, arguments: Any) -> Dict[str, str]:
+        """Mcp-Param-* for the arguments a tool's schema asked to have mirrored."""
+        out: Dict[str, str] = {}
+        if not isinstance(arguments, dict):
+            return out
+        for path, header in self._tool_headers.get(tool, []):
+            value: Any = arguments
+            for step in path:
+                if not isinstance(value, dict) or step not in value:
+                    value = None
+                    break
+                value = value[step]
+            if value is not None:
+                out["Mcp-Param-" + header] = header_value(value)
+        return out
+
+    def note_tool_listing(self, result: Any) -> None:
+        """Remember x-mcp-header annotations so a later call can mirror them."""
+        tools = result.get("tools") if isinstance(result, dict) else None
+        if not isinstance(tools, list):
+            return
+        for tool in tools:
+            if not isinstance(tool, dict) or not isinstance(tool.get("name"), str):
+                continue
+            schema = tool.get("inputSchema")
+            found = _header_annotations(schema)
+            if found:
+                self._tool_headers[tool["name"]] = found
+
+    def send(self, msg: Any) -> None:
+        headers = self.request_headers(msg)
+        method = msg.get("method")
+        if isinstance(method, str) and "id" in msg:
+            self._pending_methods[msg["id"]] = method
         request = urllib.request.Request(
             self.url, data=json.dumps(msg).encode("utf-8"), headers=headers, method="POST"
         )
@@ -111,5 +198,32 @@ class HttpTransport:
         self._deliver(message)
 
     def _deliver(self, message: Any) -> None:
+        if isinstance(message, dict):
+            mid = message.get("id")
+            method = self._pending_methods.pop(mid, None) if "id" in message else None
+            if method == "tools/list" and "result" in message:
+                self.note_tool_listing(message["result"])
         if self.on_message is not None:
             self.on_message(message)
+
+
+def _header_annotations(schema: Any, path: Tuple[str, ...] = ()) -> List[Tuple[Tuple[str, ...], str]]:
+    """Every x-mcp-header in a tool schema, as (property path, header name).
+
+    The specification only allows an annotation on a property reachable through
+    "properties" keys alone, so that is the only place this looks.
+    """
+    found: List[Tuple[Tuple[str, ...], str]] = []
+    if not isinstance(schema, dict):
+        return found
+    properties = schema.get("properties")
+    if not isinstance(properties, dict):
+        return found
+    for name, subschema in properties.items():
+        if not isinstance(subschema, dict):
+            continue
+        header = subschema.get("x-mcp-header")
+        if isinstance(header, str) and header:
+            found.append((path + (name,), header))
+        found.extend(_header_annotations(subschema, path + (name,)))
+    return found
