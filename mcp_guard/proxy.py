@@ -140,25 +140,63 @@ class Proxy:
                 return
         self._emit(client_out, msg)
 
+    def _fail_pending(self, client_out: IO, why: str) -> None:
+        """Answer every request still waiting for a response with an error.
+
+        Without this a client that lost its server waits on a promise that will
+        never come back, which looks like a hang rather than a failure.
+        """
+        with self._lock:
+            pending, self._pending = self._pending, {}
+        for mid in pending:
+            try:
+                self._emit(client_out, {"jsonrpc": "2.0", "id": mid, "error": {
+                    "code": -32000, "message": f"[mcp-guard] {why}"}})
+            except (BrokenPipeError, ValueError):
+                return
+
     def run(self) -> int:
         srv = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                text=True, bufsize=1)
         self._server_in = srv.stdin
 
         def pump_server():
-            for line in srv.stdout:
-                try:
-                    self.handle_server(json.loads(line), sys.stdout)
-                except json.JSONDecodeError:
-                    pass
+            try:
+                for line in srv.stdout:
+                    try:
+                        self.handle_server(json.loads(line), sys.stdout)
+                    except json.JSONDecodeError:
+                        pass
+            finally:
+                self._fail_pending(sys.stdout, "the server closed its output before answering")
 
         threading.Thread(target=pump_server, daemon=True).start()
         for line in sys.stdin:
             if not line.strip():
                 continue
             try:
-                self.handle_client(json.loads(line), srv.stdin, sys.stdout)
+                msg = json.loads(line)
             except json.JSONDecodeError:
                 continue
-        srv.stdin.close()
+            try:
+                self.handle_client(msg, srv.stdin, sys.stdout)
+            except (BrokenPipeError, ValueError):
+                # The server is gone. Answer the request that could not be sent,
+                # answer anything else still waiting, and stop reading.
+                self.audit(dir="call", allowed=False, reason="server exited")
+                mid = msg.get("id") if isinstance(msg, dict) else None
+                if mid is not None:
+                    self._emit(sys.stdout, {"jsonrpc": "2.0", "id": mid, "error": {
+                        "code": -32000,
+                        "message": "[mcp-guard] the server exited before this request was sent"}})
+                self._fail_pending(sys.stdout, "the server exited")
+                try:
+                    srv.stdin.close()
+                except (BrokenPipeError, ValueError):
+                    pass
+                return srv.wait()
+        try:
+            srv.stdin.close()
+        except (BrokenPipeError, ValueError):
+            pass
         return srv.wait()

@@ -290,6 +290,36 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("not valid JSON", err.getvalue())
 
+    def test_pending_requests_are_answered_when_the_server_dies(self):
+        import io
+        from mcp_guard.proxy import Proxy
+        proxy = Proxy(Guard(Policy()), ["unused"])
+        proxy._pending[1] = ("tools/call", "read_file")
+        proxy._pending["b"] = ("resources/read", "file:///x")
+        out = io.StringIO()
+        proxy._fail_pending(out, "the server exited")
+        msgs = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual([m["id"] for m in msgs], [1, "b"])
+        self.assertTrue(all(m["error"]["code"] == -32000 for m in msgs))
+        self.assertEqual(proxy._pending, {})
+
+    def test_a_server_that_dies_does_not_hang_the_client(self):
+        env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))
+        proc = subprocess.run(
+            [sys.executable, "-m", "mcp_guard.cli", "--", sys.executable, os.path.join(HERE, "dying_server.py")],
+            input="\n".join(json.dumps(m) for m in [
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": {"name": "read_file", "arguments": {}}},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                 "params": {"name": "read_file", "arguments": {}}},
+            ]) + "\n", capture_output=True, text=True, timeout=20, env=env)
+        msgs = {m["id"]: m for m in map(json.loads, proc.stdout.strip().splitlines())}
+        self.assertEqual(set(msgs), {1, 2})
+        for mid in (1, 2):
+            self.assertIn("[mcp-guard]", msgs[mid]["error"]["message"])
+        self.assertEqual(proc.returncode, 3)
+        self.assertNotIn("Traceback", proc.stderr)
+
     def test_end_to_end_proxy(self):
         env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))
         proc = subprocess.run(
