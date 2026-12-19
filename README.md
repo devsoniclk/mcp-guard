@@ -168,6 +168,8 @@ The block lifts `ttl_seconds` after the last untrusted read. A message a server 
 
 Blocked calls return a normal MCP error result (`isError: true`), so the agent sees why and can adapt instead of crashing.
 
+Where mcp-guard itself has to answer with a JSON-RPC error (a withheld result, a dead server, an unreachable endpoint), it uses `-32603` with `error.data.mcp_guard.kind` naming the case, rather than a code the specification reserves. `-32600` is kept for what it means: a message the protocol does not allow, such as a batch or a null id.
+
 A policy file is checked before the first message moves. A misspelled or unknown key, a value of the wrong type, an `injection` mode that isn't `off`, `flag` or `block`, or a `deny_args` regex that doesn't compile stops startup with the key named, rather than running with a rule quietly missing. The same check runs when a `Policy` is built in code, so a library user gets it too.
 
 Results of `tools/call`, `resources/read` and `prompts/get` are all scanned. With `"injection": "block"`, a withheld resource or prompt comes back as a JSON-RPC error. JSON-RPC batches are refused with an Invalid Request error, because each call has to be checked on its own (MCP dropped batching in its 2025-06-18 revision).

@@ -60,8 +60,27 @@ class Proxy:
             stream.flush()
 
     def _invalid(self, client_out: IO, mid: Any, why: str) -> None:
+        """Refuse a message the protocol itself does not allow.
+
+        -32600 is JSON-RPC Invalid Request, which is what this is: a batch, a
+        null id, a message that is not an object.
+        """
         self._emit(client_out, {"jsonrpc": "2.0", "id": mid,
                                 "error": {"code": -32600, "message": f"[mcp-guard] {why}"}})
+
+    def _local_error(self, mid: Any, kind: str, why: str) -> dict:
+        """An error mcp-guard itself is reporting, not the server.
+
+        The specification reserves -32020 and below for codes it defines and
+        says new implementations should not use the legacy -32000 range, so a
+        local failure is -32603 (JSON-RPC internal error) marked in `data` so a
+        client cannot mistake it for an error the server sent.
+        """
+        return {"jsonrpc": "2.0", "id": mid, "error": {
+            "code": -32603,
+            "message": f"[mcp-guard] {why}",
+            "data": {"mcp_guard": {"kind": kind}},
+        }}
 
     def handle_client(self, msg: Any, server_in: IO, client_out: IO) -> None:
         # Batches and other non-object messages can't be checked one call at a
@@ -120,8 +139,8 @@ class Proxy:
                 key = "tool" if method == "tools/call" else "target"
                 self.audit(dir="result", method=method, **{key: label}, **rep)
             if result is None:
-                return {"jsonrpc": "2.0", "id": mid, "error": {
-                    "code": -32001, "message": "[mcp-guard] result withheld: possible prompt injection"}}
+                return self._local_error(mid, "withheld",
+                                         "result withheld: possible prompt injection")
             msg["result"] = result
             self._note_taint(label, method)
         return msg
@@ -154,9 +173,8 @@ class Proxy:
             # or the server waits forever, so answer it with an error.
             self.audit(dir="server", method=method, withheld=True, **rep)
             if "id" in msg and server_in is not None:
-                self._emit(server_in, {"jsonrpc": "2.0", "id": msg["id"], "error": {
-                    "code": -32600,
-                    "message": "[mcp-guard] request withheld: possible prompt injection"}})
+                self._emit(server_in, self._local_error(
+                    msg["id"], "withheld", "request withheld: possible prompt injection"))
             return None
         if rep["redacted"] or rep["injection"]:
             self.audit(dir="server", method=method, **rep)
@@ -191,8 +209,7 @@ class Proxy:
             pending, self._pending = self._pending, {}
         for mid in pending:
             try:
-                self._emit(client_out, {"jsonrpc": "2.0", "id": mid, "error": {
-                    "code": -32000, "message": f"[mcp-guard] {why}"}})
+                self._emit(client_out, self._local_error(mid, "server_gone", why))
             except (BrokenPipeError, ValueError):
                 return
 
@@ -219,8 +236,7 @@ class Proxy:
                 self.audit(dir="call", allowed=False, reason=str(exc))
                 mid = msg.get("id") if isinstance(msg, dict) else None
                 if mid is not None:
-                    self._emit(sys.stdout, {"jsonrpc": "2.0", "id": mid, "error": {
-                        "code": -32000, "message": f"[mcp-guard] {exc}"}})
+                    self._emit(sys.stdout, self._local_error(mid, "transport", str(exc)))
         transport.close()
         self._fail_pending(sys.stdout, "the transport closed before answering")
         return 0
@@ -256,9 +272,8 @@ class Proxy:
                 self.audit(dir="call", allowed=False, reason="server exited")
                 mid = msg.get("id") if isinstance(msg, dict) else None
                 if mid is not None:
-                    self._emit(sys.stdout, {"jsonrpc": "2.0", "id": mid, "error": {
-                        "code": -32000,
-                        "message": "[mcp-guard] the server exited before this request was sent"}})
+                    self._emit(sys.stdout, self._local_error(
+                        mid, "server_gone", "the server exited before this request was sent"))
                 self._fail_pending(sys.stdout, "the server exited")
                 try:
                     srv.stdin.close()
