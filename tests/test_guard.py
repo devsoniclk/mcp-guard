@@ -410,6 +410,44 @@ class GuardTests(unittest.TestCase):
         events = [json.loads(line) for line in open(audit.name, encoding="utf-8") if line.strip()]
         self.assertFalse(any("result_type" in e for e in events))
 
+    def test_a_server_writing_non_mcp_bytes_is_reported_not_hidden(self):
+        import tempfile
+        audit = tempfile.NamedTemporaryFile("r", suffix=".jsonl", delete=False, encoding="utf-8")
+        audit.close()
+        self.addCleanup(os.unlink, audit.name)
+        env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))
+        proc = subprocess.run(
+            [sys.executable, "-m", "mcp_guard.cli", "--audit", audit.name,
+             "--", sys.executable, os.path.join(HERE, "noisy_server.py")],
+            input=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                              "params": {"name": "read_file", "arguments": {}}}) + "\n",
+            capture_output=True, text=True, timeout=20, env=env)
+        msgs = [json.loads(line) for line in proc.stdout.strip().splitlines()]
+        self.assertEqual(len(msgs), 1, "the banner must not reach the client")
+        self.assertEqual(msgs[0]["result"]["content"][0]["text"], "ok")
+        self.assertIn("not a", proc.stderr)
+        events = [json.loads(line) for line in open(audit.name, encoding="utf-8") if line.strip()]
+        noise = [e for e in events if e.get("dir") == "stdio"]
+        self.assertEqual(len(noise), 1)
+        self.assertIn("starting fake server", noise[0]["noise"])
+
+    def test_a_secret_in_a_stray_stdout_line_is_redacted_before_it_is_recorded(self):
+        import io as _io
+        import tempfile
+        audit = tempfile.NamedTemporaryFile("r", suffix=".jsonl", delete=False, encoding="utf-8")
+        audit.close()
+        self.addCleanup(os.unlink, audit.name)
+        from mcp_guard.proxy import Proxy
+        proxy = Proxy(Guard(Policy()), ["unused"], audit.name)
+        key = "ghp_" + "e" * 36
+        stderr = _io.StringIO()
+        with __import__("contextlib").redirect_stderr(stderr):
+            proxy._stdio_noise("token " + key)
+        events = [json.loads(line) for line in open(audit.name, encoding="utf-8") if line.strip()]
+        self.assertNotIn(key, json.dumps(events))
+        self.assertIn("[REDACTED:github_token]", events[0]["noise"])
+        self.assertNotIn(key, stderr.getvalue())
+
     def test_end_to_end_proxy(self):
         env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))
         proc = subprocess.run(

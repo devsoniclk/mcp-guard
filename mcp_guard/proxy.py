@@ -35,6 +35,7 @@ class Proxy:
         self._lock = threading.Lock()
         self._out_lock = threading.RLock()
         self._server_in: Optional[IO] = None
+        self.stdio_noise = 0
 
     def audit(self, **ev):
         if not self.audit_path:
@@ -224,6 +225,23 @@ class Proxy:
                 return
         self._emit(client_out, msg)
 
+    def _stdio_noise(self, line: str) -> None:
+        """Report a server that writes something other than an MCP message.
+
+        The stdio binding says a server must not write anything to stdout that
+        is not a valid MCP message. Dropping the line silently hid a server that
+        breaks that rule, and hid a truncated or interleaved message with it, so
+        the line is recorded (redacted and cut short) and the first few are
+        named on stderr, where the operator is looking. It is not forwarded: a
+        client must not receive it either.
+        """
+        self.stdio_noise += 1
+        text, _ = self.guard.redact((line or "").strip()[:200])
+        self.audit(dir="stdio", noise=text, count=self.stdio_noise)
+        if self.stdio_noise <= 5:
+            print(f"[mcp-guard] the server wrote {text!r} to stdout, which is not a "
+                  "JSON-RPC message; it was not forwarded", file=sys.stderr)
+
     def _fail_pending(self, client_out: IO, why: str) -> None:
         """Answer every request still waiting for a response with an error.
 
@@ -275,9 +293,11 @@ class Proxy:
             try:
                 for line in srv.stdout:
                     try:
-                        self.handle_server(json.loads(line), sys.stdout)
+                        message = json.loads(line)
                     except json.JSONDecodeError:
-                        pass
+                        self._stdio_noise(line)
+                        continue
+                    self.handle_server(message, sys.stdout)
             finally:
                 self._fail_pending(sys.stdout, "the server closed its output before answering")
 
