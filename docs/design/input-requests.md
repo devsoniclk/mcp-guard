@@ -1,8 +1,17 @@
 # Design note: input requests, and what a proxy should model
 
-Status: **open**. Written before any code, for #11. The choice below changes
-what mcp-guard is, not only how it talks, so it needs a decision rather than a
-default.
+Status: **decided 2026-12-19**, implemented in b1db048.
+
+Decisions taken by the owner, on the recommendations in this note:
+
+1. **MRTR: option B, structural read-only**, with D (refuse `input_required`)
+   available as the `input_requests.mode: "deny"` setting. A proxy that cannot
+   say "not allowed here" is not doing the job it exists for.
+2. **Header derivation: option 2, pass through**, with option 1 (refuse a tool
+   never seen listed) behind `--strict-headers`. Letting the server enforce its
+   own contract is easier to audit than a proxy that quietly fetches schemas.
+3. **An elicitation answer is untrusted content**: treated exactly like a
+   fetched page for taint tracking.
 
 ## What the specification now does
 
