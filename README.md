@@ -96,6 +96,8 @@ Blocked calls return a normal MCP error result (`isError: true`), so the agent s
 
 Results of `tools/call`, `resources/read` and `prompts/get` are all scanned. With `"injection": "block"`, a withheld resource or prompt comes back as a JSON-RPC error. JSON-RPC batches are refused with an Invalid Request error, because each call has to be checked on its own (MCP dropped batching in its 2025-06-18 revision).
 
+Messages the server sends on its own initiative are scanned as well: `sampling/createMessage` and `elicitation/create` requests, and notifications such as `notifications/message`. A server can put text there that the host model reads, and no client request announced them, so they get the same treatment as a result. With `"injection": "block"` a suspicious request is withheld and answered with a JSON-RPC error, so the server is not left waiting for a reply it will never get.
+
 ## Library
 
 ```python

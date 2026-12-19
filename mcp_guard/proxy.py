@@ -20,6 +20,7 @@ class Proxy:
         self._pending: Dict[object, Tuple[str, str]] = {}   # request id -> (method, tool or uri)
         self._lock = threading.Lock()
         self._out_lock = threading.Lock()
+        self._server_in: Optional[IO] = None
 
     def audit(self, **ev):
         if not self.audit_path:
@@ -73,13 +74,19 @@ class Proxy:
                     self._pending[msg["id"]] = (method, label)
         self._emit(server_in, msg)
 
-    def _filter_response(self, msg: Any) -> Any:
+    def _filter_response(self, msg: Any, server_in: Optional[IO] = None) -> Any:
         if not isinstance(msg, dict):
             return msg
         mid = msg.get("id")
+        # A message with a method is a server-initiated request, not an answer,
+        # even when its id happens to match a request we are still waiting on.
+        if "method" in msg:
+            return self._scan_unprompted(msg, server_in)
         with self._lock:
             entry = self._pending.pop(mid, None) if isinstance(mid, (str, int, float)) else None
-        if entry is not None and "result" in msg:
+        if entry is None:
+            return self._scan_unprompted(msg, server_in)
+        if "result" in msg:
             method, label = entry
             result, rep = self.guard.filter_result(msg["result"], method=method)
             if rep["redacted"] or rep["injection"]:
@@ -91,16 +98,48 @@ class Proxy:
             msg["result"] = result
         return msg
 
-    def handle_server(self, msg: Any, client_out: IO) -> None:
+    def _scan_unprompted(self, msg: dict, server_in: Optional[IO]) -> Optional[dict]:
+        """Scan a message the server sent on its own initiative.
+
+        Requests such as ``sampling/createMessage`` and ``elicitation/create``,
+        and notifications such as ``notifications/message``, never pass through
+        ``check_call``: no client request announced them, so a response lookup
+        can't find them. A server can put text there that the host model reads,
+        so they are scanned the way a result is.
+        """
+        method = msg.get("method")
+        out, rep = self.guard.filter_result(msg, method="server")
+        if out is None:
+            # injection == "block": withhold it. A request still needs an answer
+            # or the server waits forever, so answer it with an error.
+            self.audit(dir="server", method=method, withheld=True, **rep)
+            if "id" in msg and server_in is not None:
+                self._emit(server_in, {"jsonrpc": "2.0", "id": msg["id"], "error": {
+                    "code": -32600,
+                    "message": "[mcp-guard] request withheld: possible prompt injection"}})
+            return None
+        if rep["redacted"] or rep["injection"]:
+            self.audit(dir="server", method=method, **rep)
+        return out
+
+    def handle_server(self, msg: Any, client_out: IO, server_in: Optional[IO] = None) -> None:
+        if server_in is None:
+            server_in = self._server_in
         if isinstance(msg, list):
-            msg = [self._filter_response(m) for m in msg]
+            out = [m for m in (self._filter_response(m, server_in) for m in msg) if m is not None]
+            if not out:
+                return
+            msg = out
         else:
-            msg = self._filter_response(msg)
+            msg = self._filter_response(msg, server_in)
+            if msg is None:
+                return
         self._emit(client_out, msg)
 
     def run(self) -> int:
         srv = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                text=True, bufsize=1)
+        self._server_in = srv.stdin
 
         def pump_server():
             for line in srv.stdout:
