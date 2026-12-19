@@ -19,6 +19,18 @@ SECRET_PATTERNS = [
     ("anthropic_key", r"\bsk-ant-[A-Za-z0-9_\-]{20,}\b"),
     ("slack_token", r"\bxox[abprs]-[A-Za-z0-9\-]{10,}\b"),
     ("stripe_key", r"\b[rs]k_live_[A-Za-z0-9]{20,}\b"),
+    ("stripe_webhook_secret", r"\bwhsec_[A-Za-z0-9]{16,}\b"),
+    ("google_api_key", r"\bAIza[0-9A-Za-z_\-]{35}\b"),
+    ("gitlab_token", r"\bglpat-[0-9A-Za-z_\-]{20,}\b"),
+    ("huggingface_token", r"\bhf_[0-9A-Za-z]{30,}\b"),
+    ("npm_token", r"\bnpm_[0-9A-Za-z]{36}\b"),
+    ("sendgrid_key", r"\bSG\.[0-9A-Za-z_\-]{16,}\.[0-9A-Za-z_\-]{16,}\b"),
+    ("digitalocean_token", r"\bdop_v1_[0-9a-f]{64}\b"),
+    # A bare 40-character secret is not recognisable on its own, so this one is
+    # matched by the name that carries it, which is how it appears in an env
+    # file or a shell command.
+    ("aws_secret_access_key",
+     r"(?i)aws_?secret_?access_?key['\"]?\s*[:=]\s*['\"]?[0-9A-Za-z/+=]{40}"),
     ("private_key", r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"),
     ("jwt", r"\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b"),
 ]

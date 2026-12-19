@@ -465,3 +465,73 @@ class GuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MoreSecretPatternTests(unittest.TestCase):
+    """The keys people actually paste, not only the ones with a neat prefix."""
+
+    def _redacted(self, text):
+        g = Guard(Policy())
+        out, rep = g.filter_result({"content": [{"type": "text", "text": text}]})
+        return out["content"][0]["text"], rep["redacted"]
+
+    def test_google_api_key(self):
+        key = "AIza" + "B" * 35
+        txt, hits = self._redacted(f"maps key {key}")
+        self.assertNotIn(key, txt)
+        self.assertEqual(hits, ["google_api_key"])
+
+    def test_a_google_key_of_the_wrong_length_is_left_alone(self):
+        short = "AIza" + "B" * 20
+        txt, hits = self._redacted(f"not a key {short}")
+        self.assertIn(short, txt)
+        self.assertEqual(hits, [])
+
+    def test_gitlab_token(self):
+        key = "glpat-" + "a1B2c3D4e5" * 3
+        txt, hits = self._redacted(f"CI_JOB_TOKEN={key}")
+        self.assertNotIn(key, txt)
+        self.assertEqual(hits, ["gitlab_token"])
+
+    def test_huggingface_token(self):
+        key = "hf_" + "a" * 34
+        txt, hits = self._redacted(f"token: {key}")
+        self.assertNotIn(key, txt)
+        self.assertEqual(hits, ["huggingface_token"])
+
+    def test_npm_token(self):
+        key = "npm_" + "b" * 36
+        txt, hits = self._redacted(f"//registry.npmjs.org/:_authToken={key}")
+        self.assertNotIn(key, txt)
+        self.assertEqual(hits, ["npm_token"])
+
+    def test_sendgrid_key(self):
+        key = "SG." + "a" * 22 + "." + "b" * 43
+        txt, hits = self._redacted(f"sendgrid {key}")
+        self.assertNotIn(key, txt)
+        self.assertEqual(hits, ["sendgrid_key"])
+
+    def test_stripe_webhook_secret(self):
+        key = "whsec_" + "c" * 32
+        txt, hits = self._redacted(f"STRIPE_WEBHOOK_SECRET={key}")
+        self.assertNotIn(key, txt)
+        self.assertEqual(hits, ["stripe_webhook_secret"])
+
+    def test_digitalocean_token(self):
+        key = "dop_v1_" + "0123456789abcdef" * 4
+        txt, hits = self._redacted(f"doctl {key}")
+        self.assertNotIn(key, txt)
+        self.assertEqual(hits, ["digitalocean_token"])
+
+    def test_aws_secret_access_key_is_found_by_its_name(self):
+        secret = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+        txt, hits = self._redacted(f"AWS_SECRET_ACCESS_KEY={secret}")
+        self.assertNotIn(secret, txt)
+        self.assertEqual(hits, ["aws_secret_access_key"])
+
+    def test_a_40_character_word_on_its_own_is_not_treated_as_a_secret(self):
+        # Nothing distinguishes a bare base64 blob from an id, so it is left be.
+        blob = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+        txt, hits = self._redacted(f"checksum {blob}")
+        self.assertIn(blob, txt)
+        self.assertEqual(hits, [])
