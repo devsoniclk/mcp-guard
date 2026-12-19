@@ -143,7 +143,32 @@ class Proxy:
                                          "result withheld: possible prompt injection")
             msg["result"] = result
             self._note_taint(label, method)
+            self._note_result_type(result, label, method)
         return msg
+
+    def _note_result_type(self, result: Any, label: str, method: str) -> None:
+        """Record the resultType a result carries, and react to the one that matters.
+
+        An absent resultType means "complete" for backwards compatibility. An
+        ``input_required`` result is a call that paused for something the server
+        wants from the client, so the session now holds server-driven content
+        and is treated as tainted. Any other value is an extension mcp-guard
+        cannot know the client advertised: it is recorded as unknown and passed
+        on, because deciding for the real client would break extensions it does
+        support.
+        """
+        if not isinstance(result, dict):
+            return
+        result_type = result.get("resultType")
+        if result_type in (None, "complete"):
+            return
+        if result_type == "input_required":
+            self.audit(dir="result", method=method, target=label, result_type=result_type)
+            if self.guard.p.taint is not None:
+                self.guard.mark_untrusted(f"{label} (input_required)")
+            return
+        self.audit(dir="result", method=method, target=label,
+                   result_type=str(result_type), unknown_result_type=True)
 
     def _note_taint(self, label: str, method: str) -> None:
         """Remember that untrusted content is now in the session.

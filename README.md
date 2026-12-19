@@ -168,6 +168,8 @@ The block lifts `ttl_seconds` after the last untrusted read. A message a server 
 
 Blocked calls return a normal MCP error result (`isError: true`), so the agent sees why and can adapt instead of crashing.
 
+Every result's `resultType` is read. An absent one means `complete`, as the specification requires for older servers. An `input_required` result, where a call pauses for something the server wants from the client, is recorded in the audit log and counts as untrusted content for taint tracking. A `resultType` mcp-guard does not know is recorded as unknown and passed on rather than refused: it may be an extension the real client advertised, and only the client knows what it supports.
+
 Where mcp-guard itself has to answer with a JSON-RPC error (a withheld result, a dead server, an unreachable endpoint), it uses `-32603` with `error.data.mcp_guard.kind` naming the case, rather than a code the specification reserves. `-32600` is kept for what it means: a message the protocol does not allow, such as a batch or a null id.
 
 A policy file is checked before the first message moves. A misspelled or unknown key, a value of the wrong type, an `injection` mode that isn't `off`, `flag` or `block`, or a `deny_args` regex that doesn't compile stops startup with the key named, rather than running with a rule quietly missing. The same check runs when a `Policy` is built in code, so a library user gets it too.

@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import subprocess
@@ -358,6 +359,56 @@ class GuardTests(unittest.TestCase):
         msg = json.loads(to_client.getvalue())
         self.assertEqual(msg["error"]["code"], -32603)
         self.assertEqual(msg["error"]["data"]["mcp_guard"]["kind"], "withheld")
+
+    def test_an_input_required_result_is_recorded_and_taints(self):
+        import tempfile
+        audit = tempfile.NamedTemporaryFile("r", suffix=".jsonl", delete=False, encoding="utf-8")
+        audit.close()
+        self.addCleanup(os.unlink, audit.name)
+        from mcp_guard.proxy import Proxy
+        rule = {"sources": ["fetch"], "sinks": ["write_file"], "ttl_seconds": 60}
+        proxy = Proxy(Guard(Policy(taint=rule)), ["unused"], audit.name)
+        to_server, to_client = io.StringIO(), io.StringIO()
+        proxy.handle_client({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                             "params": {"name": "fetch", "arguments": {}}}, to_server, to_client)
+        proxy.handle_server({"jsonrpc": "2.0", "id": 1, "result": {
+            "resultType": "input_required",
+            "inputRequests": [{"type": "elicitation", "message": "Which region?"}]}}, to_client)
+        events = [json.loads(line) for line in open(audit.name, encoding="utf-8") if line.strip()]
+        self.assertTrue(any(e.get("result_type") == "input_required" for e in events))
+        self.assertFalse(proxy.guard.check_call("write_file", {}).allow)
+
+    def test_an_unknown_result_type_is_recorded_and_passed_on(self):
+        import tempfile
+        audit = tempfile.NamedTemporaryFile("r", suffix=".jsonl", delete=False, encoding="utf-8")
+        audit.close()
+        self.addCleanup(os.unlink, audit.name)
+        from mcp_guard.proxy import Proxy
+        proxy = Proxy(Guard(Policy()), ["unused"], audit.name)
+        to_server, to_client = io.StringIO(), io.StringIO()
+        proxy.handle_client({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                             "params": {"name": "fetch", "arguments": {}}}, to_server, to_client)
+        proxy.handle_server({"jsonrpc": "2.0", "id": 2, "result": {
+            "resultType": "app/card", "content": [{"type": "text", "text": "hi"}]}}, to_client)
+        msg = json.loads(to_client.getvalue())
+        self.assertEqual(msg["result"]["resultType"], "app/card")
+        events = [json.loads(line) for line in open(audit.name, encoding="utf-8") if line.strip()]
+        self.assertTrue(any(e.get("unknown_result_type") for e in events))
+
+    def test_a_complete_result_adds_no_noise_to_the_audit(self):
+        import tempfile
+        audit = tempfile.NamedTemporaryFile("r", suffix=".jsonl", delete=False, encoding="utf-8")
+        audit.close()
+        self.addCleanup(os.unlink, audit.name)
+        from mcp_guard.proxy import Proxy
+        proxy = Proxy(Guard(Policy()), ["unused"], audit.name)
+        to_server, to_client = io.StringIO(), io.StringIO()
+        proxy.handle_client({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                             "params": {"name": "fetch", "arguments": {}}}, to_server, to_client)
+        proxy.handle_server({"jsonrpc": "2.0", "id": 3, "result": {
+            "resultType": "complete", "content": [{"type": "text", "text": "hi"}]}}, to_client)
+        events = [json.loads(line) for line in open(audit.name, encoding="utf-8") if line.strip()]
+        self.assertFalse(any("result_type" in e for e in events))
 
     def test_end_to_end_proxy(self):
         env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))
