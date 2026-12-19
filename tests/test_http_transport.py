@@ -26,8 +26,9 @@ HERE = os.path.dirname(__file__)
 class FakeServer:
     """Records what it was asked and answers in whichever shape it was told."""
 
-    def __init__(self, mode="json", result_text="ok", session="sess-1"):
+    def __init__(self, mode="json", result_text="ok", session="sess-1", delay=1.0):
         self.mode = mode
+        self.delay = delay
         self.result_text = result_text
         self.session = session
         self.calls = []
@@ -43,6 +44,20 @@ class FakeServer:
                 length = int(self.headers.get("content-length") or 0)
                 msg = json.loads(self.rfile.read(length) or b"{}")
                 fake.calls.append(msg)
+                if fake.mode == "slow" and msg.get("method") == "tools/call":
+                    # Headers first, then a slow body: the client is waiting on an
+                    # answer that has not arrived yet, which is the state a
+                    # cancellation has to be able to interrupt.
+                    self.send_response(200)
+                    self.send_header("content-type", "application/json")
+                    self.end_headers()
+                    try:
+                        time.sleep(fake.delay)
+                        self.wfile.write(b'{"jsonrpc": "2.0", "id": 0, "result": {}}')
+                        self.wfile.flush()
+                    except (BrokenPipeError, OSError):
+                        pass
+                    return
                 if msg.get("method") in ("subscriptions/listen",) and fake.mode == "listen":
                     self.send_response(200)
                     self.send_header("content-type", "text/event-stream")
@@ -284,6 +299,52 @@ class HttpTransportTests(unittest.TestCase):
         while time.monotonic() < deadline and transport._streams:
             time.sleep(0.05)
         self.assertEqual(transport._streams, [], "close() must stop the stream")
+
+    def test_a_cancelled_request_is_abandoned_not_answered(self):
+        server = self.server(mode="slow", delay=1.5)
+        proxy, to_client = _proxy()
+        transport = HttpTransport(server.url, timeout=10, concurrent=True)
+        transport.on_message = lambda msg: proxy.handle_server(msg, to_client, transport)
+        proxy._server_in = transport
+        import io
+        proxy.handle_client({"jsonrpc": "2.0", "id": 40, "method": "tools/call",
+                             "params": {"name": "slow_tool", "arguments": {}}},
+                            transport, io.StringIO())
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and 40 not in transport._inflight:
+            time.sleep(0.02)
+        self.assertIn(40, transport._inflight, "the request should be in flight")
+
+        proxy.handle_client({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                             "params": {"requestId": 40}}, transport, io.StringIO())
+        self.assertNotIn(40, transport._inflight)
+        self.assertEqual(to_client.getvalue(), "", "a cancelled request gets no answer")
+        self.assertNotIn(40, proxy._pending)
+        transport.close()
+
+    def test_the_cancelled_notification_is_not_posted_to_the_server(self):
+        server = self.server(mode="slow", delay=0.2)
+        proxy, to_client = _proxy()
+        transport = HttpTransport(server.url, timeout=10)
+        transport.on_message = lambda msg: proxy.handle_server(msg, to_client, transport)
+        import io
+        proxy.handle_client({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                             "params": {"requestId": 999}}, transport, io.StringIO())
+        self.assertEqual([c for c in server.calls if c.get("method") == "notifications/cancelled"],
+                         [], "Streamable HTTP has no cancelled notification")
+
+    def test_over_stdio_the_cancelled_notification_is_still_forwarded(self):
+        proxy, to_server, to_client = self._stdio_proxy()
+        proxy.handle_client({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                             "params": {"requestId": 7}}, to_server, to_client)
+        self.assertIn("notifications/cancelled", to_server.getvalue())
+
+    def _stdio_proxy(self):
+        import io
+        from mcp_guard import Guard, Policy
+        from mcp_guard.proxy import Proxy
+        proxy = Proxy(Guard(Policy()), ["unused"])
+        return proxy, io.StringIO(), io.StringIO()
 
     def test_the_cli_refuses_http_without_a_url(self):
         env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))

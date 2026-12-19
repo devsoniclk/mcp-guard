@@ -72,7 +72,7 @@ def main(argv=None) -> int:
     if a.transport == "http":
         return Proxy(guard, [], a.audit, a.audit_max_bytes, a.audit_keep).run_http(
             HttpTransport(a.url, headers=headers, timeout=a.http_timeout,
-                          protocol_version=a.protocol_version))
+                          protocol_version=a.protocol_version, concurrent=True))
     return Proxy(guard, cmd, a.audit, a.audit_max_bytes, a.audit_keep).run()
 
 

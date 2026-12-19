@@ -50,12 +50,19 @@ class HttpTransport:
     def __init__(self, url: str, headers: Optional[Dict[str, str]] = None,
                  timeout: float = 30.0,
                  on_message: Optional[Callable[[Any], None]] = None,
-                 protocol_version: str = CURRENT_PROTOCOL_VERSION):
+                 protocol_version: str = CURRENT_PROTOCOL_VERSION,
+                 concurrent: bool = False,
+                 on_error: Optional[Callable[[Any, Exception], None]] = None):
         self.url = url
         self.headers = dict(headers or {})
         self.timeout = timeout
         self.on_message = on_message
         self.protocol_version = protocol_version
+        # Requests are answered on a worker thread when this is on, which is what
+        # makes cancellation possible: the client loop has to stay free to read
+        # the next message while a request is out.
+        self.concurrent = concurrent
+        self.on_error = on_error
         self.session_id: Optional[str] = None
         self.sent = 0
         self._buffer: List[str] = []
@@ -66,6 +73,13 @@ class HttpTransport:
         # Open notification streams, so close() can end them.
         self._streams: List[Any] = []
         self._stream_lock = threading.Lock()
+        # Requests in flight, so a cancellation can end one. Streamable HTTP
+        # has no cancelled notification: closing the response stream is the
+        # cancellation, and that is what this map makes possible.
+        self._inflight: Dict[Any, Any] = {}
+        self._cancelled: set = set()
+        self._start_lock = threading.Lock()
+        self._workers: List[threading.Thread] = []
 
     # -- the file-like side the proxy writes to -----------------------------
     # The proxy treats whatever it forwards to as a stream, so this accepts a
@@ -161,6 +175,45 @@ class HttpTransport:
         method = msg.get("method")
         if isinstance(method, str) and "id" in msg:
             self._pending_methods[msg["id"]] = method
+            if self.concurrent:
+                worker = threading.Thread(target=self._send_request, args=(msg, headers), daemon=True)
+                self._workers.append(worker)
+                worker.start()
+                return
+        self._post(msg, headers)
+
+    def cancel(self, request_id: Any) -> bool:
+        """Abandon a request in flight, the way this transport cancels one.
+
+        Closing the response stream is the cancellation signal; the server sees
+        the connection go away. Returns False when nothing was in flight.
+        """
+        with self._stream_lock:
+            self._cancelled.add(request_id)
+            response = self._inflight.pop(request_id, None)
+        if response is None:
+            return False
+        try:
+            response.close()
+        except OSError:
+            pass
+        return True
+
+    def _send_request(self, msg: Any, headers: Dict[str, str]) -> None:
+        request_id = msg.get("id")
+        try:
+            self._post(msg, headers, request_id=request_id)
+        except TransportError as exc:
+            if request_id is not None and request_id in self._cancelled:
+                self._cancelled.discard(request_id)
+                return                     # the client gave up; it wants no error
+            if self.on_error is not None:
+                self.on_error(request_id, exc)
+            else:
+                raise
+
+    def _post(self, msg: Any, headers: Dict[str, str], request_id: Any = None) -> None:
+        method = msg.get("method")
         request = urllib.request.Request(
             self.url, data=json.dumps(msg).encode("utf-8"), headers=headers, method="POST"
         )
@@ -178,6 +231,16 @@ class HttpTransport:
         session = response.headers.get("mcp-session-id")
         if session:
             self.session_id = session
+        if request_id is not None:
+            with self._stream_lock:
+                if request_id in self._cancelled:
+                    self._cancelled.discard(request_id)
+                    try:
+                        response.close()
+                    except OSError:
+                        pass
+                    return
+                self._inflight[request_id] = response
         if method in STREAMING_METHODS:
             # The answer is a stream that stays open for as long as the
             # subscription lasts. Reading it here would block every later
@@ -194,7 +257,14 @@ class HttpTransport:
                     if body.strip():
                         self._deliver_payload(body.decode("utf-8", "replace"))
         except (TimeoutError, OSError) as exc:
+            if request_id is not None and request_id in self._cancelled:
+                self._cancelled.discard(request_id)
+                return                     # the client gave up; it wants no answer
             raise TransportError(f"reading the answer from {self.url} failed: {exc}") from None
+        finally:
+            if request_id is not None:
+                with self._stream_lock:
+                    self._inflight.pop(request_id, None)
 
     def _open_stream(self, response) -> None:
         """Read a long-lived SSE response on its own thread."""

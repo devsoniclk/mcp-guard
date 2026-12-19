@@ -97,6 +97,18 @@ class Proxy:
         if has_id and (isinstance(msg["id"], bool) or not isinstance(msg["id"], (str, int, float))):
             self._invalid(client_out, None, "request id must be a string or a number")
             return
+        if method == "notifications/cancelled" and hasattr(server_in, "cancel"):
+            # Over Streamable HTTP there is no cancelled notification: closing
+            # the response stream is the cancellation. So a client that cancels
+            # the way a stdio client does gets its request abandoned here rather
+            # than a notification the server would reject.
+            params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+            target = params.get("requestId")
+            cancelled = bool(server_in.cancel(target)) if target is not None else False
+            with self._lock:
+                self._pending.pop(target, None)
+            self.audit(dir="call", method=method, request_id=target, cancelled=cancelled)
+            return
         if method in SCANNED_METHODS:
             params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
             if method == "tools/call":
@@ -266,6 +278,9 @@ class Proxy:
         """
         self._server_in = transport
         transport.on_message = lambda msg: self.handle_server(msg, sys.stdout, transport)
+        if getattr(transport, "on_error", None) is None and hasattr(transport, "on_error"):
+            transport.on_error = lambda mid, exc: self._emit(
+                sys.stdout, self._local_error(mid, "transport", str(exc)))
         for line in sys.stdin:
             if not line.strip():
                 continue
