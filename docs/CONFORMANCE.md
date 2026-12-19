@@ -16,10 +16,10 @@ first:
 
 | Gap | Issue |
 |---|---|
-| 1. No request metadata or `MCP-Protocol-Version` | #9 |
+| 1. No request metadata or `MCP-Protocol-Version` | #9 (fixed in 135ace3) |
 | 2. `subscriptions/listen` stalls the proxy | #10 |
 | 3. Server-initiated requests instead of MRTR input requests | #11 |
-| 4. Error codes in the legacy sub-range | #12 |
+| 4. Error codes in the legacy sub-range | #12 (fixed in 36c70cf) |
 | 5. Cancellation over Streamable HTTP | #13 |
 | 6. `resultType` ignored | #14 |
 | 7. Non-MCP bytes on stdio dropped silently | #15 |
