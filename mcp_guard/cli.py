@@ -4,13 +4,23 @@ import sys
 
 from .policy import Guard, Policy, PolicyError
 from .proxy import Proxy
+from .transport import HttpTransport
 
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="mcp-guard",
-        description="Run an MCP server behind a security policy. Usage: mcp-guard [opts] -- <server cmd...>")
+        description="Run an MCP server behind a security policy. Usage: mcp-guard [opts] -- <server cmd...> "
+                    "or mcp-guard --transport http --url <endpoint>")
     p.add_argument("--policy", help="policy JSON file")
     p.add_argument("--audit", help="append decisions to this JSONL file")
+    p.add_argument("--transport", choices=("stdio", "http"), default="stdio",
+                   help="how to reach the server: a local command over stdio (default) or a "
+                        "remote Streamable HTTP endpoint")
+    p.add_argument("--url", help="Streamable HTTP endpoint of the remote MCP server")
+    p.add_argument("--header", action="append", default=[], metavar="NAME: VALUE",
+                   help="extra request header for the HTTP transport, repeatable")
+    p.add_argument("--http-timeout", type=float, default=30.0,
+                   help="HTTP request timeout in seconds (default 30)")
     p.add_argument("--check-policy", action="store_true",
                    help="check --policy and exit without starting a server")
     p.add_argument("cmd", nargs=argparse.REMAINDER)
@@ -22,8 +32,20 @@ def main(argv=None) -> int:
         if cmd:
             p.error("--check-policy does not take a server command")
         return _check(a.policy)
-    if not cmd:
-        p.error("missing MCP server command after --")
+    if a.transport == "http":
+        if not a.url:
+            p.error("--transport http needs --url")
+        if cmd:
+            p.error("--transport http talks to --url; drop the server command")
+        try:
+            headers = dict(_header(h) for h in a.header)
+        except ValueError as exc:
+            p.error(str(exc))
+    else:
+        if a.url:
+            p.error("--url is for --transport http")
+        if not cmd:
+            p.error("missing MCP server command after --")
     try:
         guard = Guard(Policy.load(a.policy), confirm=os.environ.get("MCP_GUARD_CONFIRM") == "1")
     except PolicyError as exc:
@@ -31,7 +53,17 @@ def main(argv=None) -> int:
         # crash: name what is wrong and stop before any server traffic moves.
         print(f"mcp-guard: {exc}", file=sys.stderr)
         return 2
+    if a.transport == "http":
+        return Proxy(guard, [], a.audit).run_http(
+            HttpTransport(a.url, headers=headers, timeout=a.http_timeout))
     return Proxy(guard, cmd, a.audit).run()
+
+
+def _header(raw: str):
+    name, sep, value = raw.partition(":")
+    if not sep or not name.strip():
+        raise ValueError(f"--header needs 'Name: value', not {raw!r}")
+    return name.strip(), value.strip()
 
 
 def _check(path: str) -> int:

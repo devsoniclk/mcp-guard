@@ -73,6 +73,31 @@ Wrap the server command in your MCP client config:
 }
 ```
 
+### Guarding a remote server over Streamable HTTP
+
+A server you reach over HTTP is guarded the same way: mcp-guard speaks stdio to
+your client and Streamable HTTP to the server, so every call and every answer
+still goes through the policy.
+
+```json
+{
+  "mcpServers": {
+    "remote": {
+      "command": "mcp-guard",
+      "args": ["--policy", "policy.json", "--transport", "http",
+               "--url", "https://mcp.example.com/mcp",
+               "--header", "Authorization: Bearer $TOKEN"]
+    }
+  }
+}
+```
+
+`--header` repeats, for whatever the server needs. `--http-timeout` sets the
+per-request timeout in seconds (30 by default). The `Mcp-Session-Id` the server
+sets is kept and sent on later requests, and answers that arrive as an SSE
+stream are filtered exactly like a JSON body: redaction and injection detection
+do not care which shape the bytes took.
+
 ### Argument schemas
 
 `arg_schemas` maps a tool name or glob to a JSON Schema its arguments must match. Calls that don't match are blocked. An exact name wins over a glob; otherwise the first matching glob applies, and tools with no schema are unaffected.
@@ -128,7 +153,7 @@ Pattern-based defences reduce risk but don't eliminate it. Determined injection 
 
 ## Roadmap
 
-- [ ] Streamable HTTP transport
+- [x] Streamable HTTP transport
 - [ ] LLM-based injection classifier (optional, pluggable)
 - [x] Per-tool argument schemas (a JSON Schema subset)
 - [ ] Taint tracking: block writes or network calls after reading untrusted content

@@ -7,6 +7,7 @@ import time
 from typing import IO, Any, Dict, List, Optional, Tuple
 
 from .policy import Guard
+from .transport import TransportError
 
 # Requests whose results carry server-controlled text the model will read.
 # Listings are here because tool, resource and prompt descriptions are written
@@ -23,7 +24,7 @@ class Proxy:
         self.audit_path = audit
         self._pending: Dict[object, Tuple[str, str]] = {}   # request id -> (method, tool or uri)
         self._lock = threading.Lock()
-        self._out_lock = threading.Lock()
+        self._out_lock = threading.RLock()
         self._server_in: Optional[IO] = None
 
     def audit(self, **ev):
@@ -34,6 +35,9 @@ class Proxy:
             fh.write(json.dumps(ev) + "\n")
 
     def _emit(self, stream: IO, msg: dict):
+        # Re-entrant on purpose: over HTTP the answer to a message arrives inside
+        # the send that carried it, so the same thread emits again while this
+        # lock is held.
         with self._out_lock:
             stream.write(json.dumps(msg) + "\n")
             stream.flush()
@@ -154,6 +158,35 @@ class Proxy:
                     "code": -32000, "message": f"[mcp-guard] {why}"}})
             except (BrokenPipeError, ValueError):
                 return
+
+    def run_http(self, transport: Any) -> int:
+        """Run the same guard in front of a remote MCP server over Streamable HTTP.
+
+        The client still speaks JSON-RPC on stdin and stdout; each message the
+        guard allows is POSTed to the server, and whatever comes back (a JSON
+        body or an SSE stream) is filtered on the way to the client, exactly as
+        a local server's output is.
+        """
+        self._server_in = transport
+        transport.on_message = lambda msg: self.handle_server(msg, sys.stdout, transport)
+        for line in sys.stdin:
+            if not line.strip():
+                continue
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            try:
+                self.handle_client(msg, transport, sys.stdout)
+            except TransportError as exc:
+                self.audit(dir="call", allowed=False, reason=str(exc))
+                mid = msg.get("id") if isinstance(msg, dict) else None
+                if mid is not None:
+                    self._emit(sys.stdout, {"jsonrpc": "2.0", "id": mid, "error": {
+                        "code": -32000, "message": f"[mcp-guard] {exc}"}})
+        transport.close()
+        self._fail_pending(sys.stdout, "the transport closed before answering")
+        return 0
 
     def run(self) -> int:
         srv = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
