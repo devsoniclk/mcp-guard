@@ -316,7 +316,8 @@ class Proxy:
             finally:
                 self._fail_pending(sys.stdout, "the server closed its output before answering")
 
-        threading.Thread(target=pump_server, daemon=True).start()
+        pump = threading.Thread(target=pump_server, daemon=True)
+        pump.start()
         for line in sys.stdin:
             if not line.strip():
                 continue
@@ -339,9 +340,15 @@ class Proxy:
                     srv.stdin.close()
                 except (BrokenPipeError, ValueError):
                     pass
-                return srv.wait()
+                code = srv.wait()
+                pump.join(timeout=2)   # let the last errors reach the client
+                return code
         try:
             srv.stdin.close()
         except (BrokenPipeError, ValueError):
             pass
-        return srv.wait()
+        code = srv.wait()
+        # The pump thread answers anything still pending when the server's
+        # output ends. Returning first would drop those errors on the floor.
+        pump.join(timeout=2)
+        return code
