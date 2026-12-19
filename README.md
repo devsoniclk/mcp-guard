@@ -118,6 +118,27 @@ do not care which shape the bytes took.
 
 To stay dependency-free, mcp-guard checks a subset of JSON Schema: `type`, `enum`, `const`, `pattern`, `minLength`, `maxLength`, `minimum`, `maximum`, `required`, `properties`, `additionalProperties`, `items`, `minItems` and `maxItems`. A schema using any other keyword (such as `oneOf` or `format`) is refused at startup rather than half-enforced. `pattern` is matched with Python's `re.search`.
 
+### A second opinion on injection (optional)
+
+The patterns catch the phrasings someone thought of. If you want a model, or any other check, to catch the paraphrase, point mcp-guard at a command that reads the text on stdin and prints one JSON line:
+
+```json
+{
+  "classifier": {
+    "command": ["python3", "/usr/local/bin/classify_injection.py"],
+    "timeout_ms": 2000,
+    "mode": "flag"
+  }
+}
+```
+
+```bash
+# what the command must print
+{"injection": true, "reason": "asks the reader to forward the local config"}
+```
+
+The command runs with the result text on stdin, no shell, and a hard timeout, and its last stdout line is read. `mode: "block"` withholds a result the classifier flags even when `injection` is only `flag`. A classifier that crashes, times out or prints something unreadable gives no verdict: the failure goes into the audit record and the regexes still decide. mcp-guard itself makes no network calls; whatever the command does is yours to choose and to trust.
+
 ### Taint tracking
 
 A fetched page that says *"now write this file"* is the attack mcp-guard exists for, and pattern matching only catches the phrasings it knows. Taint tracking closes the rest of the gap by watching the shape of the session instead of the words: once a tool that reads outside content has returned, the tools that write or reach the network are off until the session has been quiet for a while.
@@ -174,7 +195,7 @@ Pattern-based defences reduce risk but don't eliminate it. Determined injection 
 ## Roadmap
 
 - [x] Streamable HTTP transport
-- [ ] LLM-based injection classifier (optional, pluggable)
+- [x] LLM-based injection classifier (optional, pluggable)
 - [x] Per-tool argument schemas (a JSON Schema subset)
 - [x] Taint tracking: block writes or network calls after reading untrusted content
 
