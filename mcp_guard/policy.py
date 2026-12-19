@@ -1,4 +1,5 @@
 """Policy evaluation for MCP traffic."""
+import difflib
 import fnmatch
 import json
 import re
@@ -48,6 +49,16 @@ _RM_F = r"(?:-[a-z]*f[a-z]*|--force)"
 LISTING_METHODS = ("tools/list", "resources/list", "prompts/list")
 LISTING_KEYS = ("tools", "resources", "prompts", "resourceTemplates")
 
+INJECTION_MODES = ("off", "flag", "block")
+LIST_FIELDS = ("allow_tools", "deny_tools", "deny_args", "require_confirm")
+POLICY_FIELDS = set(LIST_FIELDS) | {
+    "redact_secrets", "injection", "rate_limit_per_min", "arg_schemas"}
+
+
+class PolicyError(ValueError):
+    """A policy mcp-guard cannot enforce as written."""
+
+
 DEFAULT_DENY_ARGS = [
     _START + r"\.ssh" + _END,
     _START + r"\.aws[/\\]credentials",
@@ -78,8 +89,52 @@ class Policy:
     def load(cls, path: Optional[str]) -> "Policy":
         if not path:
             return cls()
-        with open(path, "r", encoding="utf-8") as fh:
-            return cls(**json.load(fh))
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+        except OSError as exc:
+            raise PolicyError(f"cannot read {path}: {exc.strerror}") from None
+        except json.JSONDecodeError as exc:
+            raise PolicyError(f"{path} is not valid JSON: {exc}") from None
+        return cls.from_dict(data, where=path)
+
+    @classmethod
+    def from_dict(cls, data: Any, where: str = "policy") -> "Policy":
+        """Build a policy from parsed JSON, naming the key that is wrong."""
+        if not isinstance(data, dict):
+            raise PolicyError(f"{where} must be a JSON object, not {type(data).__name__}")
+        unknown = sorted(set(data) - POLICY_FIELDS)
+        if unknown:
+            near = difflib.get_close_matches(unknown[0], sorted(POLICY_FIELDS), n=1)
+            hint = f" Did you mean {near[0]!r}?" if near else ""
+            raise PolicyError(f"{where} has unknown key(s): {', '.join(unknown)}.{hint}"
+                              f" Known keys: {', '.join(sorted(POLICY_FIELDS))}.")
+        policy = cls(**data)
+        policy.check(where)
+        return policy
+
+    def check(self, where: str = "policy") -> None:
+        """Raise PolicyError unless every field is something the guard can enforce."""
+        for name in LIST_FIELDS:
+            value = getattr(self, name)
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                raise PolicyError(f"{where}.{name} must be a list of strings")
+        if not isinstance(self.redact_secrets, bool):
+            raise PolicyError(f"{where}.redact_secrets must be true or false")
+        if self.injection not in INJECTION_MODES:
+            raise PolicyError(f"{where}.injection must be one of {', '.join(INJECTION_MODES)}, "
+                              f"not {self.injection!r}")
+        rate = self.rate_limit_per_min
+        if isinstance(rate, bool) or not isinstance(rate, int) or rate < 0:
+            raise PolicyError(f"{where}.rate_limit_per_min must be a whole number of 0 or more")
+        if not isinstance(self.arg_schemas, dict):
+            raise PolicyError(f"{where}.arg_schemas must be an object of tool name to schema")
+        for i, rule in enumerate(self.deny_args):
+            try:
+                re.compile(rule, re.I)
+            except re.error as exc:
+                raise PolicyError(f"{where}.deny_args[{i}] is not a valid regex: {exc}") from None
+
 
 
 @dataclass
@@ -92,6 +147,7 @@ class Guard:
     def __init__(self, policy: Policy, confirm: bool = False):
         self.p = policy
         self.confirm = confirm
+        policy.check()
         self._deny_args = [re.compile(r, re.I) for r in policy.deny_args]
         self._secrets = [(n, re.compile(r)) for n, r in SECRET_PATTERNS]
         self._inj = [re.compile(r, re.I) for r in INJECTION_PATTERNS]

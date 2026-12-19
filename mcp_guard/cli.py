@@ -2,7 +2,7 @@ import argparse
 import os
 import sys
 
-from .policy import Guard, Policy
+from .policy import Guard, Policy, PolicyError
 from .proxy import Proxy
 
 
@@ -16,7 +16,13 @@ def main(argv=None) -> int:
     cmd = a.cmd[1:] if a.cmd and a.cmd[0] == "--" else a.cmd
     if not cmd:
         p.error("missing MCP server command after --")
-    guard = Guard(Policy.load(a.policy), confirm=os.environ.get("MCP_GUARD_CONFIRM") == "1")
+    try:
+        guard = Guard(Policy.load(a.policy), confirm=os.environ.get("MCP_GUARD_CONFIRM") == "1")
+    except PolicyError as exc:
+        # A policy file that can't be enforced is the operator's mistake, not a
+        # crash: name what is wrong and stop before any server traffic moves.
+        print(f"mcp-guard: {exc}", file=sys.stderr)
+        return 2
     return Proxy(guard, cmd, a.audit).run()
 
 

@@ -249,6 +249,47 @@ class GuardTests(unittest.TestCase):
         msg = json.loads(to_client.getvalue())
         self.assertEqual(msg["result"], result)
 
+    def _policy_file(self, data):
+        import tempfile
+        fh = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8")
+        with fh:
+            fh.write(data if isinstance(data, str) else json.dumps(data))
+        self.addCleanup(os.unlink, fh.name)
+        return fh.name
+
+    def test_policy_typo_names_the_key(self):
+        from mcp_guard import PolicyError
+        path = self._policy_file({"allow_tool": ["read_file"]})
+        with self.assertRaises(PolicyError) as ctx:
+            Policy.load(path)
+        self.assertIn("allow_tool", str(ctx.exception))
+        self.assertIn("allow_tools", str(ctx.exception))
+
+    def test_policy_values_are_checked(self):
+        from mcp_guard import PolicyError
+        for bad, words in [
+            ({"injection": "blokc"}, "injection"),
+            ({"rate_limit_per_min": -1}, "rate_limit_per_min"),
+            ({"allow_tools": "read_file"}, "allow_tools"),
+            ({"redact_secrets": "yes"}, "redact_secrets"),
+            ({"deny_args": ["("]}, "deny_args[0]"),
+            ([1, 2], "JSON object"),
+        ]:
+            with self.assertRaises(PolicyError, msg=bad) as ctx:
+                Policy.load(self._policy_file(bad))
+            self.assertIn(words, str(ctx.exception))
+
+    def test_broken_policy_file_is_reported_not_raised(self):
+        import contextlib
+        import io
+        from mcp_guard.cli import main
+        path = self._policy_file("{not json")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = main(["--policy", path, "--", sys.executable, "-c", "pass"])
+        self.assertEqual(code, 2)
+        self.assertIn("not valid JSON", err.getvalue())
+
     def test_end_to_end_proxy(self):
         env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))
         proc = subprocess.run(
