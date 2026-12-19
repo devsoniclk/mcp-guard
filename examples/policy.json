@@ -1,8 +1,18 @@
 {
-  "allow_tools": ["read_file", "list_directory", "search_*", "git_*"],
+  "allow_tools": ["read_file", "list_directory", "search_*", "git_*", "fetch", "write_file"],
   "deny_tools": ["git_push", "*delete*"],
   "require_confirm": ["write_file"],
   "redact_secrets": true,
   "injection": "flag",
-  "rate_limit_per_min": 30
+  "rate_limit_per_min": 30,
+  "taint": {
+    "sources": ["fetch", "read_url", "browse*", "resources/read"],
+    "sinks": ["write_file", "bash", "http_*"],
+    "ttl_seconds": 300,
+    "mode": "block"
+  },
+  "input_requests": {
+    "mode": "allow",
+    "types": ["elicitation/create"]
+  }
 }

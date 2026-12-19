@@ -18,7 +18,7 @@ pip install -e .
 python examples/attack_demo.py
 ```
 
-No server, no network. You will see a poisoned tool output withheld, an `~/.ssh/id_rsa` read blocked, a nested `curl ... | sh` blocked, and a normal call allowed. Sample output: [examples/attack_demo_output.txt](examples/attack_demo_output.txt).
+No server, no network. You will see a poisoned tool output withheld, an `~/.ssh/id_rsa` read blocked, a nested `curl ... | sh` blocked, a normal call allowed, a write refused because the session had just read untrusted content, a paused call refused because it asked the model to sample, and a tool call refused for want of headers its schema was never seen to ask for. Sample output: [examples/attack_demo_output.txt](examples/attack_demo_output.txt).
 
 ```
 client  <->  mcp-guard (policy)  <->  MCP server
