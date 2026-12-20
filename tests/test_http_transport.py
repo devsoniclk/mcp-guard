@@ -79,6 +79,16 @@ class FakeServer:
                 # HTTP header names are case-insensitive; keep them lower-case so
                 # an assertion cannot depend on how the client capitalised them.
                 fake.headers_seen.append({k.lower(): v for k, v in self.headers.items()})
+                if fake.mode == "garbage":
+                    # A broken gateway answering instead of the server: 200, a
+                    # JSON content type, and a body that is not JSON-RPC.
+                    body = b"<html><body>502 Bad Gateway</body></html>"
+                    self.send_response(200)
+                    self.send_header("content-type", "application/json")
+                    self.send_header("content-length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 reply = {"jsonrpc": "2.0", "id": msg.get("id"),
                          "result": {"content": [{"type": "text", "text": fake.result_text}]}}
                 if fake.mode == "sse":
@@ -356,3 +366,49 @@ class HttpTransportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NonJsonAnswerTests(unittest.TestCase):
+    """A body that is not JSON-RPC must not leave the client waiting forever."""
+
+    def server(self, **kwargs):
+        server = FakeServer(**kwargs)
+        self.addCleanup(server.close)
+        return server
+
+    def test_a_non_json_answer_raises_and_names_what_came_back(self):
+        server = self.server(mode="garbage")
+        transport = HttpTransport(server.url)
+        with self.assertRaises(TransportError) as caught:
+            transport.send({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        message = str(caught.exception)
+        self.assertIn("not JSON-RPC", message)
+        self.assertIn("502 Bad Gateway", message)
+
+    def test_the_client_gets_an_error_instead_of_silence(self):
+        # The concurrent path: the worker raises, on_error answers the request.
+        server = self.server(mode="garbage")
+        proxy, to_client = _proxy()
+        transport = HttpTransport(server.url, concurrent=True)
+        transport.on_message = lambda msg: proxy.handle_server(msg, to_client, transport)
+        transport.on_error = lambda mid, exc: proxy._emit(
+            to_client, proxy._local_error(mid, "transport", str(exc)))
+        proxy.handle_client({"jsonrpc": "2.0", "id": 7, "method": "tools/list"}, transport,
+                            to_client)
+        deadline = time.time() + 5
+        while not to_client.getvalue() and time.time() < deadline:
+            time.sleep(0.02)
+        answer = json.loads(to_client.getvalue())
+        self.assertEqual(answer["id"], 7)
+        self.assertEqual(answer["error"]["data"]["mcp_guard"]["kind"], "transport")
+        self.assertIn("not JSON-RPC", answer["error"]["message"])
+
+    def test_a_stray_sse_frame_is_still_skipped(self):
+        # Streams legitimately carry frames that are not messages, and a
+        # comment or keep-alive must not fail the session.
+        server = self.server(mode="sse")
+        transport = HttpTransport(server.url)
+        seen = []
+        transport.on_message = seen.append
+        transport.send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        self.assertEqual(seen[0]["id"], 2)

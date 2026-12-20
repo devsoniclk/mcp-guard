@@ -270,7 +270,9 @@ class HttpTransport:
                 else:
                     body = response.read()
                     if body.strip():
-                        self._deliver_payload(body.decode("utf-8", "replace"))
+                        # Not a stream: this body is the answer, so a body that
+                        # is not JSON-RPC means the request has no answer at all.
+                        self._deliver_payload(body.decode("utf-8", "replace"), stream=False)
         except (TimeoutError, OSError) as exc:
             if request_id is not None and request_id in self._cancelled:
                 self._cancelled.discard(request_id)
@@ -319,13 +321,21 @@ class HttpTransport:
         if data:
             self._deliver_payload("\n".join(data))
 
-    def _deliver_payload(self, text: str) -> None:
+    def _deliver_payload(self, text: str, stream: bool = True) -> None:
         try:
             message = json.loads(text)
         except json.JSONDecodeError:
-            # Not every event on the stream is a JSON-RPC message; skip the rest
-            # rather than fail a session over a stray frame.
-            return
+            if stream:
+                # Not every event on the stream is a JSON-RPC message; skip the
+                # rest rather than fail a session over a stray frame.
+                return
+            # A plain answer that is not JSON-RPC is a broken server, and the
+            # client would wait forever for a reply that is never coming. Raise
+            # so the request is answered with an error that says what came back.
+            preview = " ".join(text.split())[:120]
+            raise TransportError(
+                f"the server answered {self.url} with something that is not JSON-RPC: "
+                f"{preview!r}")
         self._deliver(message)
 
     def _deliver(self, message: Any) -> None:
