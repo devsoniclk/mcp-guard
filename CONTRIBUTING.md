@@ -13,20 +13,22 @@ Thanks for helping. This project aims to stay small, readable and dependency-fre
 ```bash
 git clone https://github.com/devsoniclk/mcp-guard
 cd mcp-guard
-python examples/attack_demo.py   # sanity check
 pip install -e .
+mcp-guard demo                   # sanity check: five decisions, exits 1 if one is wrong
+python -m unittest discover -s tests
+python -m mcp_guard.corpus       # 22 messages, each with the decision it should get
 ```
 
 ## Where to start
 
-Look for issues labelled [good first issue](https://github.com/devsoniclk/mcp-guard/labels/good%20first%20issue). Comment on one to say you are taking it. Easy wins that need no issue: more secret patterns, more argument deny rules, doc fixes, extra examples.
+Look for issues labelled [good first issue](https://github.com/devsoniclk/mcp-guard/labels/good%20first%20issue). Comment on one to say you are taking it. Easy wins that need no issue: more secret patterns, more argument deny rules, a new case in `corpus/cases.json`, doc fixes.
 
 ## Pull requests
 
 1. Fork and create a branch.
 2. Add or update an example or test that shows the behaviour.
 3. Describe what changed and why. Mention any bypass you know of.
-4. Make sure `python examples/attack_demo.py` still runs.
+4. Make sure `mcp-guard demo` and `python -m unittest discover -s tests` still pass.
 
 ## Reporting a bypass
 
