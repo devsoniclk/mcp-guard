@@ -13,3 +13,8 @@ keywords = ["mcp", "model-context-protocol", "ai-security", "prompt-injection", 
 
 [project.scripts]
 mcp-guard = "mcp_guard.cli:main"
+
+[tool.setuptools]
+# Explicit, because the repo also holds corpus/ at the top level and automatic
+# discovery refuses a flat layout with more than one top-level directory.
+packages = ["mcp_guard"]
