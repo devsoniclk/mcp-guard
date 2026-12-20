@@ -62,4 +62,15 @@ class CommandClassifier:
         if not isinstance(verdict, dict) or "injection" not in verdict:
             self.failures += 1
             raise ClassifierError("classifier verdict needs an 'injection' field")
+        # A verdict is a yes or a no, not something truthy: a classifier that
+        # prints {"injection": "no"} used to be read as a yes, which flagged
+        # every result the operator's script had actually cleared.
+        if not isinstance(verdict["injection"], bool):
+            self.failures += 1
+            raise ClassifierError(
+                "classifier verdict 'injection' must be true or false, "
+                f"not {verdict['injection']!r}")
+        if "reason" in verdict and not isinstance(verdict["reason"], str):
+            self.failures += 1
+            raise ClassifierError("classifier verdict 'reason' must be a string")
         return verdict
