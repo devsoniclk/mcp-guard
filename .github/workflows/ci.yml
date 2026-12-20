@@ -13,3 +13,19 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: pip install -e .
       - run: python -m unittest discover -s tests -v
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build a wheel
+        run: pip wheel --no-deps -w dist .
+      - name: Install it the way a stranger would, in a clean venv
+        run: |
+          python -m venv /tmp/venv
+          /tmp/venv/bin/pip install --quiet dist/*.whl
+          /tmp/venv/bin/mcp-guard demo
+          /tmp/venv/bin/mcp-guard --check-policy --policy examples/policy.json

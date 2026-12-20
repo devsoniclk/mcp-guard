@@ -11,8 +11,8 @@ from .transport import CURRENT_PROTOCOL_VERSION, HttpTransport
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="mcp-guard",
-        description="Run an MCP server behind a security policy. Usage: mcp-guard [opts] -- <server cmd...> "
-                    "or mcp-guard --transport http --url <endpoint>")
+        description="Run an MCP server behind a security policy. Usage: mcp-guard [opts] -- <server cmd...>, "
+                    "mcp-guard --transport http --url <endpoint>, or mcp-guard demo to see it block an attack.")
     p.add_argument("--policy", help="policy JSON file")
     p.add_argument("--audit", help="append decisions to this JSONL file")
     p.add_argument("--audit-max-bytes", type=int, default=DEFAULT_MAX_BYTES,
@@ -40,6 +40,11 @@ def main(argv=None) -> int:
     p.add_argument("cmd", nargs=argparse.REMAINDER)
     a = p.parse_args(argv)
     cmd = a.cmd[1:] if a.cmd and a.cmd[0] == "--" else a.cmd
+    if cmd and cmd[0] == "demo":
+        if len(cmd) > 1:
+            p.error("demo takes no arguments")
+        from .demo import main as demo_main
+        return demo_main()
     if a.audit_summary:
         if not os.path.exists(a.audit_summary):
             print(f"mcp-guard: no audit log at {a.audit_summary}", file=sys.stderr)
@@ -78,7 +83,15 @@ def main(argv=None) -> int:
             HttpTransport(a.url, headers=headers, timeout=a.http_timeout,
                           protocol_version=a.protocol_version, concurrent=True,
                           strict_headers=a.strict_headers))
-    return Proxy(guard, cmd, a.audit, a.audit_max_bytes, a.audit_keep).run()
+    try:
+        return Proxy(guard, cmd, a.audit, a.audit_max_bytes, a.audit_keep).run()
+    except OSError as exc:
+        # A command that cannot start is a config mistake: name it and stop,
+        # rather than a traceback in the middle of someone's first run.
+        print(f"mcp-guard: cannot start {cmd[0]!r}: {exc.strerror or exc}", file=sys.stderr)
+        print(f"  check that {cmd[0]!r} is on PATH, or pass its full path after --",
+              file=sys.stderr)
+        return 2
 
 
 def _header(raw: str):
