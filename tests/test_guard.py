@@ -349,6 +349,36 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("injection", err.getvalue())
 
+
+    def test_check_policy_reports_a_bad_arg_schema_instead_of_crashing(self):
+        # A mistyped schema keyword is the operator's mistake, and the whole
+        # point of --check-policy is to name it. Guard() raises SchemaError for
+        # it, which is not a PolicyError, so it used to escape as a traceback.
+        import contextlib
+        import io
+        from mcp_guard.cli import main
+        path = self._policy_file({"arg_schemas": {"write_file": {"type": "strin"}}})
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = main(["--check-policy", "--policy", path])
+        text = err.getvalue()
+        self.assertEqual(code, 2)
+        self.assertIn("arg_schemas['write_file']", text)
+        self.assertIn("strin", text)
+        self.assertNotIn("Traceback", text)
+
+    def test_starting_a_server_with_a_bad_arg_schema_names_the_problem(self):
+        import contextlib
+        import io
+        from mcp_guard.cli import main
+        path = self._policy_file({"arg_schemas": {"write_file": {"type": "strin"}}})
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = main(["--policy", path, "--", "python3", "-c", "pass"])
+        self.assertEqual(code, 2)
+        self.assertIn("arg_schemas['write_file']", err.getvalue())
+        self.assertNotIn("Traceback", err.getvalue())
+
     def test_local_errors_use_a_standard_code_and_say_who_raised_them(self):
         proxy, to_server, to_client = self._proxy(injection="block")
         proxy.handle_client({"jsonrpc": "2.0", "id": "r9", "method": "resources/read",

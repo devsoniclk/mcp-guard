@@ -4,6 +4,7 @@ import sys
 
 from .audit import DEFAULT_KEEP, DEFAULT_MAX_BYTES, format_summary, summarize
 from .policy import Guard, Policy, PolicyError
+from .schema import SchemaError
 from .proxy import Proxy
 from .transport import CURRENT_PROTOCOL_VERSION, HttpTransport
 
@@ -67,7 +68,7 @@ def main(argv=None) -> int:
             p.error("missing MCP server command after --")
     try:
         guard = Guard(Policy.load(a.policy), confirm=os.environ.get("MCP_GUARD_CONFIRM") == "1")
-    except PolicyError as exc:
+    except (PolicyError, SchemaError) as exc:
         # A policy file that can't be enforced is the operator's mistake, not a
         # crash: name what is wrong and stop before any server traffic moves.
         print(f"mcp-guard: {exc}", file=sys.stderr)
@@ -92,7 +93,7 @@ def _check(path: str) -> int:
     try:
         policy = Policy.load(path)
         Guard(policy)
-    except PolicyError as exc:
+    except (PolicyError, SchemaError) as exc:
         print(f"mcp-guard: {exc}", file=sys.stderr)
         return 2
     print(f"{path}: ok")
