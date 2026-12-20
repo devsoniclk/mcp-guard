@@ -56,6 +56,7 @@ mcp-guard audit: audit.jsonl
   6 events in 1 file(s), 2026-12-20 22:42:17Z .. 2026-12-20 22:42:17Z
   calls        2 allowed, 2 blocked, 0 warned
   blocked      read_file 1, write_file 1
+  reasons      1 x argument matches deny rule /(^|[/\\\s'"=:;|&<>(])\.ssh([ ..., 1 x 'write_file' writes or reaches the network, and this ...
   redacted     aws_access_key 1
   injection    1 flagged
   taint        1 source(s) marked untrusted
@@ -330,6 +331,15 @@ Pattern-based defences reduce risk but don't eliminate it. Determined injection 
 - [x] LLM-based injection classifier (optional, pluggable)
 - [x] Per-tool argument schemas (a JSON Schema subset)
 - [x] Taint tracking: block writes or network calls after reading untrusted content
+
+## Reporting a problem
+
+A bypass, a missed secret or an audit record that does not match what happened:
+see [SECURITY.md](SECURITY.md) and report it privately.
+
+## Changelog
+
+[CHANGELOG.md](CHANGELOG.md) says what changed in each release.
 
 ## License
 
