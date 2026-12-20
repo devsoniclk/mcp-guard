@@ -1,0 +1,40 @@
+# Changelog
+
+Newest first. Versions follow semver: a policy file that loads on one minor
+version loads on the next.
+
+## 1.1.0
+
+The first-run path.
+
+- `mcp-guard demo` runs a real server process behind the proxy over stdio and
+  prints five decisions: a poisoned result withheld, a key redacted, an SSH
+  read blocked, a write refused after an untrusted read, a normal read allowed.
+  It exits 1 if any decision is wrong, so it doubles as a smoke test.
+- `mcp_guard/demo_server.py`, the naive server the demo runs against.
+- `docs/clients/`: Claude Code, Claude Desktop, Cursor, VS Code, Codex CLI,
+  Cline and Zed, each with the exact snippet and the doc it was checked against.
+- README rebuilt around the demo and the install.
+- A server command that cannot start now prints what it was and a hint about
+  PATH, instead of a traceback.
+- `--audit-summary` cuts a long rule pattern at a word boundary, marks it as
+  cut, and says how many reasons it left out.
+- CI builds a wheel, installs it in a clean venv, and runs the demo and
+  `--check-policy` from the installed command.
+
+## 1.0.0
+
+First stable release, 2026-12-07.
+
+- stdio proxy and Streamable HTTP transport, with `MCP-Protocol-Version`,
+  `Mcp-Method`, `Mcp-Name` and `Mcp-Param-*` request headers.
+- Tool allow and deny lists, the argument firewall, `require_confirm`, secret
+  redaction, prompt-injection detection, per-tool rate limits and the JSONL
+  audit log.
+- Taint tracking: after a tool that reads outside content returns, the tools
+  that write or reach the network are refused until the session is quiet.
+- Per-tool argument schemas (a JSON Schema subset, refused at startup if it
+  uses a keyword the guard cannot enforce).
+- Scanning of `tools/call`, `resources/read`, `prompts/get`, listings and
+  server-initiated messages, including `resultType` and paused calls.
+- `docs/CONFORMANCE.md`: what matches MCP revision 2026-07-28 and what does not.

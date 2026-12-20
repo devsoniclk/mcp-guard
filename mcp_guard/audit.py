@@ -140,6 +140,22 @@ def _stamp(ts: Optional[float]) -> str:
     return datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")
 
 
+def _short_reason(reason: str, limit: int = 60) -> str:
+    """A reason, cut at a word boundary and marked as cut.
+
+    Rule patterns have no spaces, so the cut can land inside one; the ellipsis
+    is there so a report line never looks like a complete sentence.
+    """
+    text = " ".join(str(reason).split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit - 4]          # room for the marker, so the line keeps its width
+    space = cut.rfind(" ")
+    if space >= (limit - 4) // 2:
+        cut = cut[:space]
+    return cut.rstrip(" ,;:") + " ..."
+
+
 def format_summary(summary: Dict[str, Any]) -> str:
     """A short report an operator can read without a JSON tool."""
     lines = ["mcp-guard audit: %s" % summary["path"]]
@@ -157,7 +173,12 @@ def format_summary(summary: Dict[str, Any]) -> str:
     if summary["blocked_tools"]:
         lines.append("  blocked      " + ", ".join("%s %d" % (t, n) for t, n in summary["blocked_tools"]))
     if summary["blocked_reasons"]:
-        lines.append("  reasons      " + ", ".join("%d x %s" % (n, r[:60]) for r, n in summary["blocked_reasons"][:3]))
+        shown = summary["blocked_reasons"][:3]
+        text = ", ".join("%d x %s" % (n, _short_reason(r)) for r, n in shown)
+        rest = len(summary["blocked_reasons"]) - len(shown)
+        if rest > 0:
+            text += ", +%d more reason(s)" % rest
+        lines.append("  reasons      " + text)
     if summary["redacted"]:
         lines.append("  redacted     " + ", ".join("%s %d" % (k, n) for k, n in summary["redacted"]))
     lines.append("  injection    %d flagged" % counts.get("injection_flagged", 0))

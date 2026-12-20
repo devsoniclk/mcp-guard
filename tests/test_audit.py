@@ -133,3 +133,19 @@ class SummaryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SummaryReadabilityTests(unittest.TestCase):
+    def test_a_long_reason_is_marked_as_cut(self):
+        from mcp_guard.audit import _short_reason
+        rule = "argument matches deny rule /(^|[/\\\\\\s'\"=:;|&<>(])\\.ssh([/\\\\\\s'\";|&<>)]|$)/"
+        out = _short_reason(rule)
+        self.assertLessEqual(len(out), 60)
+        self.assertTrue(out.endswith(" ..."), out)
+
+    def test_left_out_reasons_are_counted(self):
+        path = os.path.join(_dir(), "audit.jsonl")
+        _write(path, [{"dir": "call", "tool": "t%d" % i, "allowed": False,
+                       "reason": "rule %d" % i, "ts": 1.0} for i in range(5)])
+        text = format_summary(summarize(path))
+        self.assertIn("+2 more reason(s)", text)

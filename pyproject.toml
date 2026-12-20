@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mcp-guard"
-version = "0.1.0"
+version = "1.1.0"
 description = "A policy firewall for Model Context Protocol servers: allow/deny tools, block dangerous arguments, redact secrets, flag prompt injection, rate-limit and audit."
 readme = "README.md"
 license = {text = "MIT"}

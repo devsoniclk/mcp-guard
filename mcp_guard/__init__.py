@@ -3,4 +3,4 @@ from .policy import Decision, Guard, Policy, PolicyError
 from .proxy import Proxy
 
 __all__ = ["Guard", "Policy", "PolicyError", "Decision", "Proxy"]
-__version__ = "0.1.0"
+__version__ = "1.1.0"
