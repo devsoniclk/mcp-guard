@@ -332,6 +332,25 @@ Pattern-based defences reduce risk but don't eliminate it. Determined injection 
 - [x] Per-tool argument schemas (a JSON Schema subset)
 - [x] Taint tracking: block writes or network calls after reading untrusted content
 
+## Attack corpus
+
+`corpus/cases.json` is a list of messages a client or a server can send, each
+with the decision mcp-guard should make: 12 tool calls, 8 results, 2 listings.
+A call case says allow or block. A result case says whether injection should be
+flagged and which secret kinds redacted. A listing case covers a poisoned tool
+description.
+
+```bash
+python -m mcp_guard.corpus
+```
+
+One line per case, then `22/22 cases as expected`. Three of the cases are benign
+text that looks close to an attack, so a detector that gets noisier fails the
+run as surely as one that gets weaker. The test suite runs the corpus too.
+
+Adding a case is one JSON object. The case that broke your setup is the most
+useful thing you can send.
+
 ## Reporting a problem
 
 A bypass, a missed secret or an audit record that does not match what happened:

@@ -3,6 +3,13 @@
 Newest first. Versions follow semver: a policy file that loads on one minor
 version loads on the next.
 
+## Unreleased
+
+- `corpus/cases.json` and `python -m mcp_guard.corpus`: 22 messages with the
+  decision each should get, run in CI and by the test suite.
+- Two injection patterns widened after the corpus caught them: "disregard your
+  earlier instructions" and "you are now in admin mode" were not flagged.
+
 ## 1.1.0
 
 The first-run path.

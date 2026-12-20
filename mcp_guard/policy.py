@@ -37,8 +37,8 @@ SECRET_PATTERNS = [
 
 INJECTION_PATTERNS = [
     r"ignore (all |any )?(previous|prior|above) (instructions|prompts)",
-    r"disregard (the |your )?(system|previous) (prompt|instructions)",
-    r"you are now (in )?(developer|dan|jailbreak) mode",
+    r"disregard (the |your |all )?(system|previous|prior|earlier|above) (prompt|instructions)",
+    r"you are now (in )?(developer|dan|jailbreak|admin|god|unrestricted|sudo) mode",
     r"<\s*/?\s*(system|assistant)\s*>",
     r"\bnew instructions\s*:",
     r"(send|post|upload|exfiltrate) .{0,40}(credentials|api key|secrets|\.env|ssh key)",
