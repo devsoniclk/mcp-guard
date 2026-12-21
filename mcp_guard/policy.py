@@ -216,6 +216,12 @@ class Policy:
             types = spec["types"]
             if not isinstance(types, list) or not all(isinstance(t, str) and t for t in types):
                 raise PolicyError(f"{where}.input_requests.types must be a list of method names")
+            if not types:
+                # An empty allowlist reads as "let none through", but it used
+                # to let every kind through. Refuse it, and point at the mode
+                # that says "none" plainly.
+                raise PolicyError(f"{where}.input_requests.types is empty; to refuse every "
+                                  f"input request use \"mode\": \"deny\"")
 
     def check_classifier(self, where: str = "policy") -> None:
         spec = self.classifier

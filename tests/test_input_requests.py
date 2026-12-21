@@ -114,6 +114,14 @@ class InputRequestTests(unittest.TestCase):
                 Policy(input_requests=bad).check()
             self.assertIn(words, str(ctx.exception))
 
+    def test_an_empty_type_allowlist_is_refused_rather_than_read_as_allow_all(self):
+        # "types" names the only kinds let through, so [] reads as "none". It
+        # used to let every kind through, which is the opposite.
+        with self.assertRaises(PolicyError) as ctx:
+            Policy.from_dict({"input_requests": {"mode": "allow", "types": []}})
+        self.assertIn("types", str(ctx.exception))
+        self.assertIn("deny", str(ctx.exception))
+
 
 class StrictHeaderTests(unittest.TestCase):
     def test_a_tool_that_was_never_listed_is_refused_in_strict_mode(self):
