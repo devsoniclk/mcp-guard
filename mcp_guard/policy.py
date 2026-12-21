@@ -57,6 +57,11 @@ _END = r"""([/\\\s'";|&<>)]|$)"""
 _RM_FLAGS = r"(?:-\S+\s+)*"
 _RM_R = r"(?:-[a-z]*r[a-z]*|--recursive)"
 _RM_F = r"(?:-[a-z]*f[a-z]*|--force)"
+# A download piped into a shell, directly, by path or through sudo. The shell
+# name must end the word, so "| shasum" and "| sha256sum" are not mistaken for
+# "| sh".
+_PIPE_TO_SHELL = (r"\b(?:curl|wget)\b[^|]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?"
+                  r"(?:\S*/)?(?:ba|z|da|k)?sh\b")
 
 # Listings: the entries a client turns into tool, resource or prompt choices.
 LISTING_METHODS = ("tools/list", "resources/list", "prompts/list")
@@ -96,7 +101,7 @@ DEFAULT_DENY_ARGS = [
     r"\brm\s+" + _RM_FLAGS + _RM_R + r"\s+" + _RM_FLAGS + _RM_F + r"(\s|$)",
     r"\brm\s+" + _RM_FLAGS + _RM_F + r"\s+" + _RM_FLAGS + _RM_R + r"(\s|$)",
     r"\bmkfs\b",
-    r"curl[^|]*\|\s*(ba|z)?sh", r"\bnc\s+-e\b", r"bash\s+-i\s*>&",
+    _PIPE_TO_SHELL, r"\bnc\s+-e\b", r"bash\s+-i\s*>&",
 ]
 
 
