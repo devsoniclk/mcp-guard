@@ -12,6 +12,7 @@ Standard library only, like the rest of mcp-guard.
 import base64
 import json
 import threading
+import time
 import urllib.error
 import urllib.request
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -104,6 +105,16 @@ class HttpTransport:
         for line in raw.splitlines():
             if line.strip():
                 self.send(json.loads(line))
+
+    def wait(self, timeout: float) -> None:
+        """Give requests still out on worker threads up to *timeout* to finish.
+
+        Each one ends with an answer, an error or its own request timeout, so
+        the bound is a backstop rather than a guess at how slow a server is.
+        """
+        deadline = time.monotonic() + max(0.0, timeout)
+        for worker in list(self._workers):
+            worker.join(max(0.0, deadline - time.monotonic()))
 
     def close(self) -> None:
         self._buffer.clear()
