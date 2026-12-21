@@ -197,6 +197,30 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(msg["id"], "r1")
         self.assertIn("withheld", msg["error"]["message"])
 
+    def test_a_resource_read_of_a_denied_path_never_reaches_the_server(self):
+        # A client that lets the model read resources by URI is the same path
+        # to ~/.ssh as a read_file call, so the argument rules apply to it.
+        proxy, to_server, to_client = self._proxy()
+        for mid, uri in [(31, "file:///home/me/.ssh/id_rsa"),
+                         (32, "file:///home/me/%2Essh/id_ed25519"),
+                         (33, "file:///srv/app/.env")]:
+            proxy.handle_client({"jsonrpc": "2.0", "id": mid, "method": "resources/read",
+                                 "params": {"uri": uri}}, to_server, to_client)
+        self.assertEqual(to_server.getvalue(), "")
+        answers = [json.loads(line) for line in to_client.getvalue().splitlines()]
+        self.assertEqual([a["id"] for a in answers], [31, 32, 33])
+        for answer in answers:
+            self.assertIn("deny rule", answer["error"]["message"])
+            self.assertEqual(answer["error"]["data"]["mcp_guard"]["kind"], "blocked")
+        self.assertEqual(proxy._pending, {})
+
+    def test_an_ordinary_resource_read_is_forwarded(self):
+        proxy, to_server, to_client = self._proxy()
+        proxy.handle_client({"jsonrpc": "2.0", "id": 34, "method": "resources/read",
+                             "params": {"uri": "file:///repo/README.md"}}, to_server, to_client)
+        self.assertIn("file:///repo/README.md", to_server.getvalue())
+        self.assertEqual(to_client.getvalue(), "")
+
     def test_prompt_results_are_scanned(self):
         proxy, to_server, to_client = self._proxy(injection="flag")
         proxy.handle_client({"jsonrpc": "2.0", "id": 3, "method": "prompts/get",
