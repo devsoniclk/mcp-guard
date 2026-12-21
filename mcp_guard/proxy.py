@@ -307,7 +307,10 @@ class Proxy:
         client must not receive it either.
         """
         self.stdio_noise += 1
-        text, _ = self.guard.redact((line or "").strip()[:200])
+        # Redact first, then cut: cutting first can leave the front of a secret
+        # that no longer matches its pattern, and that front would be logged.
+        text, _ = self.guard.redact((line or "").strip())
+        text = text[:200]
         self.audit(dir="stdio", noise=text, count=self.stdio_noise)
         if self.stdio_noise <= 5:
             print(f"[mcp-guard] the server wrote {text!r} to stdout, which is not a "

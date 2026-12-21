@@ -524,6 +524,25 @@ class GuardTests(unittest.TestCase):
         self.assertIn("[REDACTED:github_token]", events[0]["noise"])
         self.assertNotIn(key, stderr.getvalue())
 
+    def test_a_secret_cut_by_the_200_character_limit_is_not_half_recorded(self):
+        # The line is cut short for the log. Cutting before redacting left the
+        # front of a token that no longer matched its pattern, in the clear.
+        import io as _io
+        import tempfile
+        audit = tempfile.NamedTemporaryFile("r", suffix=".jsonl", delete=False, encoding="utf-8")
+        audit.close()
+        self.addCleanup(os.unlink, audit.name)
+        from mcp_guard.proxy import Proxy
+        proxy = Proxy(Guard(Policy()), ["unused"], audit.name)
+        key = "ghp_" + "Q" * 36
+        stderr = _io.StringIO()
+        with __import__("contextlib").redirect_stderr(stderr):
+            proxy._stdio_noise("x" * 170 + " token " + key)
+        events = [json.loads(line) for line in open(audit.name, encoding="utf-8") if line.strip()]
+        self.assertNotIn("ghp_QQQQ", events[0]["noise"])
+        self.assertNotIn("ghp_QQQQ", stderr.getvalue())
+        self.assertLessEqual(len(events[0]["noise"]), 200)
+
     def test_end_to_end_proxy(self):
         env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))
         proc = subprocess.run(
