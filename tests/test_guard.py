@@ -664,3 +664,26 @@ class MoreSecretPatternTests(unittest.TestCase):
         txt, hits = self._redacted(f"checksum {blob}")
         self.assertIn(blob, txt)
         self.assertEqual(hits, [])
+
+    def test_a_pgp_private_key_block_is_redacted(self):
+        body = "lQOYBGV" + "A" * 120 + "\n=Ab3x"
+        key = ("-----BEGIN PGP PRIVATE KEY BLOCK-----\n\n" + body +
+               "\n-----END PGP PRIVATE KEY BLOCK-----")
+        txt, hits = self._redacted(f"exported:\n{key}\ndone")
+        self.assertNotIn(body, txt)
+        self.assertEqual(hits, ["private_key"])
+        self.assertTrue(txt.endswith("\ndone"))
+
+    def test_a_private_key_cut_off_before_its_end_line_is_still_redacted(self):
+        # A tool that reads the first few hundred bytes of a key file returns
+        # most of the key and no END line.
+        body = "MIIEpAIBAAKCAQEA" + "x" * 300
+        txt, hits = self._redacted("-----BEGIN RSA PRIVATE KEY-----\n" + body)
+        self.assertNotIn(body[:40], txt)
+        self.assertEqual(hits, ["private_key"])
+
+    def test_text_after_a_complete_private_key_is_kept(self):
+        key = "-----BEGIN PRIVATE KEY-----\nMIIE" + "y" * 60 + "\n-----END PRIVATE KEY-----"
+        txt, hits = self._redacted(f"{key}\nnext: rotate it")
+        self.assertEqual(txt, "[REDACTED:private_key]\nnext: rotate it")
+        self.assertEqual(hits, ["private_key"])

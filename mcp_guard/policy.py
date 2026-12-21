@@ -31,7 +31,11 @@ SECRET_PATTERNS = [
     # file or a shell command.
     ("aws_secret_access_key",
      r"(?i)aws_?secret_?access_?key['\"]?\s*[:=]\s*['\"]?[0-9A-Za-z/+=]{40}"),
-    ("private_key", r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"),
+    # PEM and OpenSSH keys, and PGP's "PRIVATE KEY BLOCK" armor. A key cut off
+    # before its END line (a tool that read the first few hundred bytes) is
+    # still most of a key, so it is redacted to the end of the text.
+    ("private_key", r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?"
+                    r"(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\Z)"),
     ("jwt", r"\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b"),
 ]
 
