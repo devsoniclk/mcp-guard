@@ -1,5 +1,6 @@
 import argparse
 import os
+import re
 import sys
 
 from .audit import DEFAULT_KEEP, DEFAULT_MAX_BYTES, format_summary, summarize
@@ -28,7 +29,8 @@ def main(argv=None) -> int:
                         "remote Streamable HTTP endpoint")
     p.add_argument("--url", help="Streamable HTTP endpoint of the remote MCP server")
     p.add_argument("--header", action="append", default=[], metavar="NAME: VALUE",
-                   help="extra request header for the HTTP transport, repeatable")
+                   help="extra request header for the HTTP transport, repeatable; "
+                        "${NAME} in the value is read from the environment")
     p.add_argument("--http-timeout", type=float, default=30.0,
                    help="HTTP request timeout in seconds (default 30)")
     p.add_argument("--strict-headers", action="store_true",
@@ -96,11 +98,30 @@ def main(argv=None) -> int:
         return 2
 
 
+_ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
 def _header(raw: str):
     name, sep, value = raw.partition(":")
     if not sep or not name.strip():
         raise ValueError(f"--header needs 'Name: value', not {raw!r}")
-    return name.strip(), value.strip()
+    return name.strip(), _expand_env(value.strip(), name.strip())
+
+
+def _expand_env(value: str, header: str) -> str:
+    """Replace ${NAME} with the environment variable NAME.
+
+    MCP clients start mcp-guard without a shell, so nothing else expands a
+    variable written in a config file, and a token would otherwise have to sit
+    in the args in plain text. A variable that is not set stops startup rather
+    than sending an empty credential.
+    """
+    def lookup(match):
+        var = match.group(1)
+        if var not in os.environ:
+            raise ValueError(f"--header {header} refers to ${{{var}}}, which is not set")
+        return os.environ[var]
+    return _ENV_REF.sub(lookup, value)
 
 
 def _check(path: str) -> int:
