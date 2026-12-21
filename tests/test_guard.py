@@ -458,6 +458,42 @@ class GuardTests(unittest.TestCase):
         self.assertIn("injection:     block", text)
         self.assertIn("rate limit:    5", text)
 
+    def test_check_policy_reports_the_rules_that_change_what_is_allowed(self):
+        # Confirmation, redaction, taint, the classifier and input requests all
+        # decide calls, so a check that leaves them out can hide a typo'd intent.
+        import contextlib
+        import io
+        from mcp_guard.cli import main
+        path = self._policy_file({"require_confirm": ["write_file"], "redact_secrets": False,
+                                  "taint": {"ttl_seconds": 60},
+                                  "classifier": {"command": ["classify"], "mode": "block"},
+                                  "input_requests": {"mode": "deny"}})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(["--check-policy", "--policy", path])
+        text = out.getvalue()
+        self.assertEqual(code, 0)
+        self.assertIn("confirm:       write_file", text)
+        self.assertIn("redaction:     off", text)
+        self.assertIn("taint:         block, 60s, 6 source(s), 8 sink(s)", text)
+        self.assertIn("classifier:    classify (block, 2000 ms)", text)
+        self.assertIn("input requests: deny", text)
+
+    def test_check_policy_says_when_the_optional_rules_are_off(self):
+        import contextlib
+        import io
+        from mcp_guard.cli import main
+        path = self._policy_file({})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main(["--check-policy", "--policy", path])
+        text = out.getvalue()
+        self.assertIn("confirm:       none", text)
+        self.assertIn("redaction:     on", text)
+        self.assertIn("taint:         off", text)
+        self.assertIn("classifier:    off", text)
+        self.assertIn("input requests: passed through", text)
+
     def test_check_policy_explains_a_bad_file(self):
         import contextlib
         import io

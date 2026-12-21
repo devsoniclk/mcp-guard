@@ -3,7 +3,9 @@ import os
 import sys
 
 from .audit import DEFAULT_KEEP, DEFAULT_MAX_BYTES, format_summary, summarize
-from .policy import Guard, Policy, PolicyError
+from .classifier import DEFAULT_TIMEOUT_MS
+from .policy import (DEFAULT_TAINT_SINKS, DEFAULT_TAINT_SOURCES, DEFAULT_TAINT_TTL, Guard,
+                     Policy, PolicyError)
 from .schema import SchemaError
 from .proxy import Proxy
 from .transport import CURRENT_PROTOCOL_VERSION, HttpTransport
@@ -105,18 +107,51 @@ def _check(path: str) -> int:
     """Load and validate a policy file, reporting what it will enforce."""
     try:
         policy = Policy.load(path)
-        Guard(policy)
+        guard = Guard(policy)
     except (PolicyError, SchemaError) as exc:
         print(f"mcp-guard: {exc}", file=sys.stderr)
         return 2
     print(f"{path}: ok")
     print(f"  tools allowed: {', '.join(policy.allow_tools) or 'none'}")
     print(f"  tools denied:  {', '.join(policy.deny_tools) or 'none'}")
+    print(f"  confirm:       {', '.join(policy.require_confirm) or 'none'}")
     print(f"  argument rules: {len(policy.deny_args)}")
     print(f"  arg schemas:   {len(policy.arg_schemas)}")
+    print(f"  redaction:     {'on' if policy.redact_secrets else 'off'}")
     print(f"  injection:     {policy.injection}")
     print(f"  rate limit:    {policy.rate_limit_per_min or 'off'}")
+    print(f"  taint:         {_describe_taint(guard)}")
+    print(f"  classifier:    {_describe_classifier(policy.classifier)}")
+    print(f"  input requests: {_describe_input_requests(policy.input_requests)}")
     return 0
+
+
+def _describe_taint(guard: Guard) -> str:
+    # Asked of the guard, not the file, so the line says what will be enforced.
+    rule = guard._taint_rule()
+    if rule is None:
+        return "off"
+    sources = rule.get("sources", DEFAULT_TAINT_SOURCES)
+    sinks = rule.get("sinks", DEFAULT_TAINT_SINKS)
+    return (f"{rule.get('mode', 'block')}, {rule.get('ttl_seconds', DEFAULT_TAINT_TTL)}s, "
+            f"{len(sources)} source(s), {len(sinks)} sink(s)")
+
+
+def _describe_classifier(spec) -> str:
+    if spec is None:
+        return "off"
+    # The program only: its arguments can carry a key, and this goes to CI logs.
+    return (f"{spec['command'][0]} ({spec.get('mode', 'flag')}, "
+            f"{spec.get('timeout_ms', DEFAULT_TIMEOUT_MS)} ms)")
+
+
+def _describe_input_requests(rule) -> str:
+    if rule is None:
+        return "passed through"
+    if rule.get("mode", "allow") == "deny":
+        return "deny"
+    types = rule.get("types") or []
+    return "allow " + (", ".join(types) if types else "any type")
 
 
 if __name__ == "__main__":
