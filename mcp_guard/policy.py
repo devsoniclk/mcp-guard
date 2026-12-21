@@ -424,7 +424,19 @@ class Guard:
             if isinstance(o, list):
                 return [walk(x) for x in o]
             if isinstance(o, dict):
-                return {k: walk(v) for k, v in o.items()}
+                out: Dict[Any, Any] = {}
+                for k, v in o.items():
+                    if isinstance(k, str):
+                        # a secret used as a key is still a secret the model would
+                        # read; redact it and keep the shape of the result
+                        redacted, hits = self.redact(k)
+                        report["redacted"] += hits
+                        if hits:
+                            report["injection"] += self.injection_hits(k)
+                            seen.append(k)
+                            k = _unique_key(out, redacted)
+                    out[k] = walk(v)
+                return out
             return o
 
         out = walk(result)
@@ -472,6 +484,21 @@ class Guard:
 
     def _looks_injected(self, o: Any) -> bool:
         return any(rx.search(s) for s in _strings(o) for rx in self._inj)
+
+
+def _unique_key(out: Dict[Any, Any], key: str) -> str:
+    """Keep every entry when two keys redact to the same name.
+
+    A result can map two secrets to two different values; collapsing both keys
+    into one would silently drop a value, so the second becomes "name#2".
+    """
+    if key not in out:
+        return key
+    index = 2
+    while "%s#%d" % (key, index) in out:
+        index += 1
+    return "%s#%d" % (key, index)
+
 
 
 def _prefix_first_text(o: Any, prefix: str) -> bool:
