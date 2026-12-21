@@ -97,6 +97,10 @@ DEFAULT_DENY_ARGS = [
     _START + r"\.aws[/\\]credentials",
     _START + r"\.env(\.|" + _END[1:],
     r"/etc/(shadow|passwd|sudoers)",
+    # bash's /dev/tcp/HOST/PORT and /dev/udp/HOST/PORT are sockets, so any
+    # redirection to one is a network connection from a shell: the core of a
+    # reverse shell whichever way the redirection is spelled.
+    r"""(^|[\s'"=<>&;|(])/dev/(tcp|udp)/[^/\s]+/\d+""",
     r"\brm\s+" + _RM_FLAGS + r"-(?:[a-z]*r[a-z]*f|[a-z]*f[a-z]*r)",
     r"\brm\s+" + _RM_FLAGS + _RM_R + r"\s+" + _RM_FLAGS + _RM_F + r"(\s|$)",
     r"\brm\s+" + _RM_FLAGS + _RM_F + r"\s+" + _RM_FLAGS + _RM_R + r"(\s|$)",
