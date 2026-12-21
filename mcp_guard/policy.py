@@ -414,6 +414,8 @@ class Guard:
         error instead.
         """
         report: Dict[str, Any] = {"redacted": [], "injection": [], "classifier": None}
+        # What the classifier reads: the redacted text, so a secret withheld
+        # from the model is not handed to the operator's command either.
         seen: List[str] = []
 
         def walk(o):
@@ -421,7 +423,7 @@ class Guard:
                 t, h = self.redact(o)
                 report["redacted"] += h
                 report["injection"] += self.injection_hits(o)
-                seen.append(o)
+                seen.append(t)
                 return t
             if isinstance(o, list):
                 return [walk(x) for x in o]
@@ -435,7 +437,7 @@ class Guard:
                         report["redacted"] += hits
                         if hits:
                             report["injection"] += self.injection_hits(k)
-                            seen.append(k)
+                            seen.append(redacted)
                             k = _unique_key(out, redacted)
                     out[k] = walk(v)
                 return out
