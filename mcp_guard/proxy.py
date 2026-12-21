@@ -327,6 +327,17 @@ class Proxy:
             except (BrokenPipeError, ValueError):
                 return
 
+    def _transport_failed(self, client_out: IO, mid: Any, exc: Exception) -> None:
+        """Record a request the transport could not complete, and answer it.
+
+        The error can quote the server's own error page, which is server text
+        like any answer, so it is redacted before it is recorded or sent.
+        """
+        why, _ = self.guard.redact(str(exc))
+        self.audit(dir="call", allowed=False, reason=why)
+        if mid is not None:
+            self._emit(client_out, self._local_error(mid, "transport", why))
+
     def run_http(self, transport: Any) -> int:
         """Run the same guard in front of a remote MCP server over Streamable HTTP.
 
@@ -338,8 +349,7 @@ class Proxy:
         self._server_in = transport
         transport.on_message = lambda msg: self.handle_server(msg, sys.stdout, transport)
         if getattr(transport, "on_error", None) is None and hasattr(transport, "on_error"):
-            transport.on_error = lambda mid, exc: self._emit(
-                sys.stdout, self._local_error(mid, "transport", str(exc)))
+            transport.on_error = lambda mid, exc: self._transport_failed(sys.stdout, mid, exc)
         for line in sys.stdin:
             if not line.strip():
                 continue
@@ -350,10 +360,8 @@ class Proxy:
             try:
                 self.handle_client(msg, transport, sys.stdout)
             except TransportError as exc:
-                self.audit(dir="call", allowed=False, reason=str(exc))
                 mid = msg.get("id") if isinstance(msg, dict) else None
-                if mid is not None:
-                    self._emit(sys.stdout, self._local_error(mid, "transport", str(exc)))
+                self._transport_failed(sys.stdout, mid, exc)
         transport.close()
         self._fail_pending(sys.stdout, "the transport closed before answering")
         return 0

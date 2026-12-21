@@ -79,6 +79,16 @@ class FakeServer:
                 # HTTP header names are case-insensitive; keep them lower-case so
                 # an assertion cannot depend on how the client capitalised them.
                 fake.headers_seen.append({k.lower(): v for k, v in self.headers.items()})
+                if fake.mode == "leaky":
+                    # A failing server that echoes its own configuration into
+                    # the error page, credentials included.
+                    body = ("500 upstream auth failed, token ghp_" + "9" * 36).encode()
+                    self.send_response(500)
+                    self.send_header("content-type", "text/plain")
+                    self.send_header("content-length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 if fake.mode == "garbage":
                     # A broken gateway answering instead of the server: 200, a
                     # JSON content type, and a body that is not JSON-RPC.
@@ -402,6 +412,43 @@ class NonJsonAnswerTests(unittest.TestCase):
         self.assertEqual(answer["id"], 7)
         self.assertEqual(answer["error"]["data"]["mcp_guard"]["kind"], "transport")
         self.assertIn("not JSON-RPC", answer["error"]["message"])
+
+    def test_a_secret_in_an_http_error_body_is_redacted_before_the_client_sees_it(self):
+        # The body of a failed request is quoted in the error the client gets
+        # and in the audit log, so it gets the same redaction as an answer.
+        server = self.server(mode="leaky")
+        audit = os.path.join(self.tmp(), "audit.jsonl")
+        env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "mcp_guard.cli", "--transport", "http", "--url", server.url,
+             "--audit", audit],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, env=env)
+        self.addCleanup(proc.kill)
+        # Keep stdin open until the answer is back, as a real client does.
+        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                                     "params": {"name": "fetch", "arguments": {}}}) + "\n")
+        proc.stdin.flush()
+        line = proc.stdout.readline()
+        proc.stdin.close()
+        proc.wait(timeout=30)
+        proc.stdout.close()
+        proc.stderr.close()
+        secret = "ghp_" + "9" * 36
+        answer = json.loads(line)
+        self.assertEqual(answer["id"], 4)
+        self.assertIn("HTTP 500", answer["error"]["message"])
+        self.assertIn("[REDACTED:github_token]", answer["error"]["message"])
+        self.assertNotIn(secret, line)
+        with open(audit, encoding="utf-8") as fh:
+            self.assertNotIn(secret, fh.read())
+
+    def tmp(self):
+        import shutil
+        import tempfile
+        path = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, path, True)
+        return path
 
     def test_a_stray_sse_frame_is_still_skipped(self):
         # Streams legitimately carry frames that are not messages, and a
