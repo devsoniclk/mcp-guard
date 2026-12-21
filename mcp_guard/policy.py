@@ -4,6 +4,7 @@ import fnmatch
 import json
 import re
 import time
+import urllib.parse
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from typing import Any, Deque, Dict, List, Optional, Tuple
@@ -357,10 +358,9 @@ class Guard:
             return Decision(False, f"tool '{tool}' is not in the allowlist")
         if any(fnmatch.fnmatchcase(tool, g) for g in self.p.require_confirm) and not self.confirm:
             return Decision(False, f"tool '{tool}' requires human confirmation")
-        for s in _strings(args):
-            for rx in self._deny_args:
-                if rx.search(s):
-                    return Decision(False, f"argument matches deny rule /{rx.pattern}/")
+        denied = self._deny_rule_hit(_strings(args))
+        if denied:
+            return Decision(False, f"argument matches deny rule /{denied}/")
         schema = self._schema_for(tool)
         if schema is not None:
             why = validate({} if args is None else args, schema)
@@ -380,6 +380,25 @@ class Guard:
                 return Decision(True, warning=taint)
             return Decision(False, taint)
         return Decision(True)
+
+    def check_resource(self, uri: str) -> Decision:
+        """Whether a resources/read for this URI may go to the server.
+
+        A client that lets the model read resources by URI opens the same path
+        to ~/.ssh as a read_file call, so the argument rules apply to the URI,
+        and to its percent-decoded form, which is the path a server opens.
+        """
+        denied = self._deny_rule_hit([uri, urllib.parse.unquote(uri)])
+        if denied:
+            return Decision(False, f"resource URI matches deny rule /{denied}/")
+        return Decision(True)
+
+    def _deny_rule_hit(self, strings: Any) -> Optional[str]:
+        for s in strings:
+            for rx in self._deny_args:
+                if rx.search(s):
+                    return rx.pattern
+        return None
 
     def _schema_for(self, tool: str) -> Any:
         schemas = self.p.arg_schemas

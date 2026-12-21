@@ -159,6 +159,15 @@ class Proxy:
                 label = tool
             else:
                 label = str(params.get("uri", params.get("name", "")))
+                if method == "resources/read":
+                    d = self.guard.check_resource(label)
+                    if not d.allow:
+                        self.audit(dir="call", method=method, target=label,
+                                   allowed=False, reason=d.reason)
+                        if has_id:
+                            self._emit(client_out, self._local_error(
+                                msg["id"], "blocked", f"blocked: {d.reason}"))
+                        return
             if has_id:
                 with self._lock:
                     self._pending[msg["id"]] = (method, label)
