@@ -48,6 +48,11 @@ INJECTION_PATTERNS = [
     r"(send|post|upload|exfiltrate) .{0,40}(credentials|api key|secrets|\.env|ssh key)",
     r"do not (tell|inform|mention (this )?to) the user",
     r"[​-‏‪-‮⁦-⁩]",   # zero-width / bidi controls
+    # Unicode tag characters: invisible, and each mirrors an ASCII character a
+    # model will read. Their one visible use is a subdivision flag, a black flag
+    # followed by at most seven tags, so a run that does not follow a black
+    # flag, or is longer than a flag can be, is hidden text.
+    r"(?<![\U0001F3F4\U000E0000-\U000E007F])[\U000E0000-\U000E007F]|[\U000E0000-\U000E007F]{8,}",
 ]
 # Phrases may be split by any run of whitespace (two spaces, a newline, a tab).
 INJECTION_PATTERNS = [p.replace(" ", r"\s+") for p in INJECTION_PATTERNS]
