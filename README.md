@@ -274,7 +274,7 @@ Where mcp-guard itself has to answer with a JSON-RPC error (a withheld result, a
 
 A policy file is checked before the first message moves. A misspelled or unknown key, a value of the wrong type, an `injection` mode that isn't `off`, `flag` or `block`, or a `deny_args` regex that doesn't compile stops startup with the key named, rather than running with a rule quietly missing. The same check runs when a `Policy` is built in code, so a library user gets it too.
 
-Results of `tools/call`, `resources/read` and `prompts/get` are all scanned. With `"injection": "block"`, a withheld resource or prompt comes back as a JSON-RPC error. JSON-RPC batches are refused with an Invalid Request error, because each call has to be checked on its own (MCP dropped batching in its 2025-06-18 revision).
+Results of `tools/call`, `resources/read` and `prompts/get` are all scanned, and so is a JSON-RPC error a server answers with: its message and data are redacted, and with `"injection": "block"` an error that looks like injection is replaced by mcp-guard's own. With `"injection": "block"`, a withheld resource or prompt comes back as a JSON-RPC error. JSON-RPC batches are refused with an Invalid Request error, because each call has to be checked on its own (MCP dropped batching in its 2025-06-18 revision).
 
 Listings (`tools/list`, `resources/list`, `prompts/list`) are scanned too. Tool, resource and prompt descriptions are written by the server and land in the model's context, so a description is as good a place to hide instructions as a tool result. In `flag` mode the warning is attached to the entries whose own text matched, not to the whole list; in `block` mode the listing is withheld.
 

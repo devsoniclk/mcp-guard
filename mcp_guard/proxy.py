@@ -193,6 +193,19 @@ class Proxy:
                     return self._local_error(
                         mid, "withheld", "the server asked for input this policy does not allow")
                 msg["result"] = replacement
+        elif "error" in msg:
+            # An error's message and data are server-written text the client
+            # shows the model, so they get the same scan as a result. A message
+            # with no pending request already gets it in _scan_unprompted.
+            method, label = entry
+            error, rep = self.guard.filter_result(msg["error"], method="error")
+            if rep["redacted"] or rep["injection"]:
+                key = "tool" if method == "tools/call" else "target"
+                self.audit(dir="result", method=method, error=True, **{key: label}, **rep)
+            if error is None:
+                return self._local_error(mid, "withheld",
+                                         "error withheld: possible prompt injection")
+            msg["error"] = error
         return msg
 
     def _handle_result_type(self, result: Any, label: str, method: str) -> Any:
