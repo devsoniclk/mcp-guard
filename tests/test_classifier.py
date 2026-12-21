@@ -89,6 +89,19 @@ class ClassifierInGuardTests(unittest.TestCase):
         self.assertFalse(out.get("isError"))
         self.assertIn("WARNING", out["content"][0]["text"])
 
+    def test_the_classifier_is_handed_redacted_text(self):
+        # The classifier is the operator's command and may call a hosted model.
+        # A secret the model is never shown has no business going there either.
+        seen = []
+        g = Guard(Policy(), classifier=lambda t: seen.append(t) or {"injection": False})
+        key = "ghp_" + "k" * 36
+        out, rep = g.filter_result({"content": [{"type": "text", "text": f"token {key}"}],
+                                    "structuredContent": {key: "in a key"}})
+        self.assertEqual(len(seen), 1)
+        self.assertNotIn(key, seen[0])
+        self.assertIn("[REDACTED:github_token]", seen[0])
+        self.assertEqual(rep["redacted"], ["github_token", "github_token"])
+
     def test_a_failing_classifier_is_recorded_and_the_regexes_still_decide(self):
         g = Guard(Policy(), classifier=lambda t: (_ for _ in ()).throw(RuntimeError("boom")))
         out, rep = g.filter_result({"content": [{"type": "text",
