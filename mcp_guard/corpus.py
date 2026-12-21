@@ -34,8 +34,13 @@ def run(cases):
         yield case["id"], "call", ok, "allowed" if d.allow else "blocked: %s" % d.reason
 
     for case in cases.get("results", []):
-        _, report = results.filter_result(
-            {"content": [{"type": "text", "text": case["text"]}]})
+        if "json" in case:
+            # A structured result, where a secret can sit in a key as easily as
+            # in a value.
+            payload = {"structuredContent": case["json"]}
+        else:
+            payload = {"content": [{"type": "text", "text": case["text"]}]}
+        _, report = results.filter_result(payload)
         flagged = bool(report["injection"])
         redacted = report["redacted"]
         ok = flagged == case["injection"]
