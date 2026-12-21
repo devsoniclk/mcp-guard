@@ -373,6 +373,39 @@ class HttpTransportTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 2)
         self.assertIn("--url", proc.stderr)
 
+    def test_a_header_value_can_name_an_environment_variable(self):
+        # MCP clients start mcp-guard without a shell, so "$TOKEN" in a config
+        # file is never expanded by anyone. ${NAME} is expanded here instead,
+        # and the token can live in the config's env block.
+        server = self.server()
+        env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE), MCP_TEST_TOKEN="s3cret")
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "mcp_guard.cli", "--transport", "http", "--url", server.url,
+             "--header", "Authorization: Bearer ${MCP_TEST_TOKEN}"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, env=env)
+        self.addCleanup(proc.kill)
+        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n")
+        proc.stdin.flush()
+        answer = json.loads(proc.stdout.readline())
+        proc.stdin.close()
+        proc.wait(timeout=30)
+        proc.stdout.close()
+        proc.stderr.close()
+        self.assertEqual(answer["id"], 1)
+        self.assertEqual(server.headers_seen[0].get("authorization"), "Bearer s3cret")
+
+    def test_an_unset_variable_in_a_header_stops_startup_with_its_name(self):
+        env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))
+        env.pop("MCP_TEST_UNSET", None)
+        proc = subprocess.run(
+            [sys.executable, "-m", "mcp_guard.cli", "--transport", "http",
+             "--url", "http://127.0.0.1:1/mcp", "--header", "X-Key: ${MCP_TEST_UNSET}"],
+            input="", capture_output=True, text=True, timeout=30, env=env)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("MCP_TEST_UNSET", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -164,13 +164,14 @@ still goes through the policy.
       "command": "mcp-guard",
       "args": ["--policy", "policy.json", "--transport", "http",
                "--url", "https://mcp.example.com/mcp",
-               "--header", "Authorization: Bearer $TOKEN"]
+               "--header", "Authorization: Bearer ${MCP_TOKEN}"],
+      "env": {"MCP_TOKEN": "your token here"}
     }
   }
 }
 ```
 
-`--header` repeats, for whatever the server needs. `--http-timeout` sets the
+`--header` repeats, for whatever the server needs. Clients start mcp-guard without a shell, so `$TOKEN` would be sent as those six characters; write `${NAME}` instead and mcp-guard puts in the environment variable `NAME`, which keeps the token out of the args. A variable that is not set stops startup with its name. `--http-timeout` sets the
 per-request timeout in seconds (30 by default). Answers that arrive as an SSE
 stream are filtered exactly like a JSON body: redaction and injection detection
 do not care which shape the bytes took.
