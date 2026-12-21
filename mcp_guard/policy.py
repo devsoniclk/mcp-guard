@@ -291,7 +291,9 @@ class Guard:
 
     # ---- taint ------------------------------------------------------------
     def _taint_rule(self) -> Optional[Dict[str, Any]]:
-        return self.p.taint or None
+        # An empty block is the rule with every default, not the rule switched
+        # off: only an absent block means off.
+        return self.p.taint
 
     def is_untrusted_source(self, label: str, method: str = "tools/call") -> bool:
         """Whether this result brought content from outside the trust boundary."""

@@ -262,6 +262,8 @@ A fetched page that says *"now write this file"* is the attack mcp-guard exists 
 
 `sources` and `sinks` are globs, so `web_*` covers a family of tools. The rule is off unless the policy has a `taint` block, because which tools read untrusted content is a property of the servers you actually run. `mode: "flag"` allows the sink call but records the warning in the audit log instead of refusing it.
 
+Every key has a default, so `"taint": {}` turns the rule on as it stands: sources `fetch*`, `read_url`, `browse*`, `web_*`, `http_get` and `resources/read`; sinks `write*`, `edit*`, `delete*`, `bash`, `shell`, `exec*`, `run_*` and `http_*`; 300 seconds; `block`.
+
 The block lifts `ttl_seconds` after the last untrusted read. A message a server sends unprompted counts as untrusted too: nothing the client asked for produced it.
 
 Blocked calls return a normal MCP error result (`isError: true`), so the agent sees why and can adapt instead of crashing.

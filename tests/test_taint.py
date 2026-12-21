@@ -26,6 +26,16 @@ class TaintPolicyTests(unittest.TestCase):
         g.mark_untrusted("fetch")
         self.assertTrue(g.check_call("write_file", {}).allow)
 
+    def test_an_empty_taint_block_turns_the_rule_on_with_its_defaults(self):
+        # "taint": {} is the shortest way to ask for the rule, and every key in
+        # it has a default. It used to be read as no rule at all.
+        g = Guard(Policy.from_dict({"taint": {}}))
+        self.assertTrue(g.is_untrusted_source("fetch_page"))
+        g.mark_untrusted("fetch_page", now=1000)
+        decision = g.check_call("write_file", {}, now=1001)
+        self.assertFalse(decision.allow)
+        self.assertIn("untrusted content", decision.reason)
+
     def test_a_read_taints_and_a_sink_is_blocked(self):
         g = guard()
         self.assertTrue(g.check_call("write_file", {}, now=1000).allow)
