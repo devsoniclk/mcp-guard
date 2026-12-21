@@ -375,6 +375,13 @@ class Proxy:
                 mid = msg.get("id") if isinstance(msg, dict) else None
                 self._transport_failed(sys.stdout, mid, exc)
         transport.close()
+        # The client is done sending, but a call it sent may still be out on a
+        # worker thread (close() ends only subscription streams). Let it answer
+        # first, as the stdio path lets the server finish, instead of failing a
+        # request the server is about to answer.
+        wait = getattr(transport, "wait", None)
+        if wait is not None:
+            wait(getattr(transport, "timeout", 30.0))
         self._fail_pending(sys.stdout, "the transport closed before answering")
         return 0
 

@@ -342,6 +342,22 @@ class HttpTransportTests(unittest.TestCase):
         self.assertNotIn(40, proxy._pending)
         transport.close()
 
+    def test_a_call_still_out_when_input_ends_gets_its_real_answer(self):
+        # Requests run on worker threads. When the client closed stdin while
+        # one was still out, it used to be failed as "the transport closed",
+        # though the server answered half a second later.
+        server = self.server(mode="slow", delay=0.5)
+        env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))
+        proc = subprocess.run(
+            [sys.executable, "-m", "mcp_guard.cli", "--transport", "http", "--url", server.url],
+            input=json.dumps({"jsonrpc": "2.0", "id": 0, "method": "tools/call",
+                              "params": {"name": "slow_tool", "arguments": {}}}) + "\n",
+            capture_output=True, text=True, timeout=30, env=env)
+        answers = [json.loads(line) for line in proc.stdout.strip().splitlines()]
+        self.assertEqual(len(answers), 1, answers)
+        self.assertEqual(answers[0]["id"], 0)   # the slow stand-in always answers id 0
+        self.assertIn("result", answers[0])
+
     def test_the_cancelled_notification_is_not_posted_to_the_server(self):
         server = self.server(mode="slow", delay=0.2)
         proxy, to_client = _proxy()
