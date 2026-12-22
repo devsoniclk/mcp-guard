@@ -5,6 +5,11 @@ version loads on the next.
 
 ## Unreleased
 
+- Over Streamable HTTP, a redirect from the server is refused with a transport
+  error instead of followed. urllib turned the POST into a GET to the
+  `Location` with every header, so a `--header` bearer token went to whatever
+  host the server named, plain HTTP included, and that host's answer was
+  delivered as the server's.
 - An `--audit` path that cannot be written stops startup with a message that
   names it. It used to fail at the first decision, and the error was reported
   as `cannot start` the server, which had started.
