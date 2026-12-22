@@ -8,7 +8,7 @@ from .classifier import DEFAULT_TIMEOUT_MS
 from .policy import (DEFAULT_TAINT_SINKS, DEFAULT_TAINT_SOURCES, DEFAULT_TAINT_TTL, Guard,
                      Policy, PolicyError)
 from .schema import SchemaError
-from .proxy import Proxy
+from .proxy import Proxy, ServerStartError
 from .transport import CURRENT_PROTOCOL_VERSION, HttpTransport
 
 
@@ -82,6 +82,17 @@ def main(argv=None) -> int:
         # crash: name what is wrong and stop before any server traffic moves.
         print(f"mcp-guard: {exc}", file=sys.stderr)
         return 2
+    if a.audit:
+        # Find out now, not at the first decision: a log that cannot be
+        # written used to stop the proxy mid session, reported as the server
+        # failing to start.
+        try:
+            with open(a.audit, "a", encoding="utf-8"):
+                pass
+        except OSError as exc:
+            print(f"mcp-guard: cannot write the audit log {a.audit}: {exc.strerror or exc}",
+                  file=sys.stderr)
+            return 2
     if a.transport == "http":
         return Proxy(guard, [], a.audit, a.audit_max_bytes, a.audit_keep).run_http(
             HttpTransport(a.url, headers=headers, timeout=a.http_timeout,
@@ -89,10 +100,10 @@ def main(argv=None) -> int:
                           strict_headers=a.strict_headers))
     try:
         return Proxy(guard, cmd, a.audit, a.audit_max_bytes, a.audit_keep).run()
-    except OSError as exc:
+    except ServerStartError as exc:
         # A command that cannot start is a config mistake: name it and stop,
         # rather than a traceback in the middle of someone's first run.
-        print(f"mcp-guard: cannot start {cmd[0]!r}: {exc.strerror or exc}", file=sys.stderr)
+        print(f"mcp-guard: {exc}", file=sys.stderr)
         print(f"  check that {cmd[0]!r} is on PATH, or pass its full path after --",
               file=sys.stderr)
         return 2

@@ -5,6 +5,9 @@ version loads on the next.
 
 ## Unreleased
 
+- An `--audit` path that cannot be written stops startup with a message that
+  names it. It used to fail at the first decision, and the error was reported
+  as `cannot start` the server, which had started.
 - The injection patterns catch the override phrase as it is usually written:
   "ignore the previous instructions", "ignore your previous instructions",
   "ignore all of the above instructions", one instruction as well as several,
