@@ -10,6 +10,9 @@ version loads on the next.
   push. Every session used to start with its write tools blocked for
   `ttl_seconds`. The same answer withheld for injection now gets an error
   instead of no reply at all.
+- A `resources/templates/list` answer is read as a listing: the warning goes on
+  the template whose description tripped injection, not on the first template
+  in the list.
 - A stdio server that writes a byte that is not UTF-8 no longer stops the
   proxy reading it. The line is reported as noise, as other stray output is;
   before, the reading thread died with a traceback and every later answer was
