@@ -10,6 +10,7 @@ and stdout, so every message passes through the same guard as a local server.
 Standard library only, like the rest of mcp-guard.
 """
 import base64
+import http.client
 import json
 import threading
 import time
@@ -253,6 +254,12 @@ class HttpTransport:
             raise TransportError(f"cannot reach {self.url}: {exc.reason}") from None
         except (TimeoutError, OSError) as exc:
             raise TransportError(f"request to {self.url} failed: {exc}") from None
+        except http.client.HTTPException as exc:
+            # Not an OSError, so it used to escape: a reply that is not HTTP at
+            # all (another service on the port) killed the worker and left the
+            # request unanswered.
+            raise TransportError(f"request to {self.url} failed: {type(exc).__name__}: "
+                                 f"{str(exc).strip()}") from None
 
         session = response.headers.get("mcp-session-id")
         if session:
@@ -284,11 +291,14 @@ class HttpTransport:
                         # Not a stream: this body is the answer, so a body that
                         # is not JSON-RPC means the request has no answer at all.
                         self._deliver_payload(body.decode("utf-8", "replace"), stream=False)
-        except (TimeoutError, OSError) as exc:
+        except (TimeoutError, OSError, http.client.HTTPException) as exc:
+            # HTTPException covers a body cut short of its length or its last
+            # chunk, which is what a server that dies mid answer leaves behind.
             if request_id is not None and request_id in self._cancelled:
                 self._cancelled.discard(request_id)
                 return                     # the client gave up; it wants no answer
-            raise TransportError(f"reading the answer from {self.url} failed: {exc}") from None
+            raise TransportError(f"reading the answer from {self.url} failed: "
+                                 f"{type(exc).__name__}: {str(exc).strip()}") from None
         finally:
             if request_id is not None:
                 with self._stream_lock:
@@ -311,7 +321,7 @@ class HttpTransport:
         def pump():
             try:
                 self._read_sse(response)
-            except (OSError, ValueError):
+            except (OSError, ValueError, http.client.HTTPException):
                 pass                      # the stream was closed, which is how it ends
             finally:
                 with self._stream_lock:
