@@ -1,6 +1,7 @@
 """stdio JSON-RPC proxy: client <-> mcp-guard <-> MCP server subprocess."""
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -20,6 +21,58 @@ SCANNED_METHODS = ("tools/call", "resources/read", "prompts/get",
 
 
 WITHHELD = object()      # the caller answers with an error instead of a result
+
+# json parses, and the guard scans, by recursion, so a message nested past
+# Python's recursion limit raises RecursionError instead of being checked. Such
+# a message is refused rather than forwarded unchecked, and it is answered, so
+# no request waits for an answer that the proxy threw away.
+TOO_DEEP = "nested too deeply to check"
+
+# A JSON string, or a run of brackets: what _envelope needs to track depth.
+_JSON_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[\[\]{}]+')
+_KEY_COLON = re.compile(r"\s*:\s*")
+
+
+def _envelope(text: str) -> Dict[str, Any]:
+    """The top-level scalar members of a JSON object json could not parse.
+
+    A message too deep for ``json.loads`` still has its id and method near the
+    surface, in any key order. This reads the text without recursion and keeps
+    each member of the outer object, with its value when that is a string, a
+    number, true, false or null, and None when it is not: enough to answer the
+    request, and to tell a request from an answer. Nothing else is read.
+    """
+    found: Dict[str, Any] = {}
+    if not text.lstrip().startswith("{"):
+        return found
+    decoder = json.JSONDecoder()
+    depth = 0
+    for match in _JSON_TOKEN.finditer(text):
+        token = match.group()
+        if token[0] != '"':
+            depth += token.count("{") + token.count("[") - token.count("}") - token.count("]")
+            if depth <= 0:
+                break
+            continue
+        if depth != 1:
+            continue
+        colon = _KEY_COLON.match(text, match.end())
+        if colon is None:
+            continue                       # a value, not a key
+        try:
+            key = json.loads(token)
+            if text[colon.end():colon.end() + 1] in ("{", "["):
+                value = None               # the deep part: never parsed
+            else:
+                value, _ = decoder.raw_decode(text, colon.end())
+        except ValueError:
+            continue
+        found[key] = value
+    return found
+
+
+def _valid_id(mid: Any) -> bool:
+    return isinstance(mid, (str, int, float)) and not isinstance(mid, bool)
 
 
 def _input_request_methods(result: dict) -> List[str]:
@@ -107,6 +160,34 @@ class Proxy:
         }}
 
     def handle_client(self, msg: Any, server_in: IO, client_out: IO) -> None:
+        try:
+            self._handle_client(msg, server_in, client_out)
+        except RecursionError:
+            # The checks walk a message by recursion, and so does json when it
+            # writes one out. A message too deep for either was not checked,
+            # so it is refused, not forwarded, and the proxy keeps running.
+            self._refuse_too_deep(msg if isinstance(msg, dict) else {}, client_out)
+
+    def _refuse_too_deep(self, msg: dict, client_out: IO) -> None:
+        """Answer a client request that is nested too deeply to check."""
+        mid, method = msg.get("id"), msg.get("method")
+        params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+        tool = params.get("name") if method == "tools/call" else None
+        event = {"tool": tool} if isinstance(tool, str) else {"method": method}
+        self.audit(dir="call", allowed=False, reason=f"the request is {TOO_DEEP}", **event)
+        if not _valid_id(mid):
+            return                         # a notification: nothing to answer
+        with self._lock:
+            self._pending.pop(mid, None)
+        if method == "tools/call":
+            self._emit(client_out, {"jsonrpc": "2.0", "id": mid, "result": {
+                "content": [{"type": "text", "text": f"[mcp-guard] blocked: the call is {TOO_DEEP}"}],
+                "isError": True}})
+        else:
+            self._emit(client_out, self._local_error(
+                mid, "blocked", f"blocked: the request is {TOO_DEEP}"))
+
+    def _handle_client(self, msg: Any, server_in: IO, client_out: IO) -> None:
         # Batches and other non-object messages can't be checked one call at a
         # time, so refuse them rather than forward anything unchecked.
         if not isinstance(msg, dict):
@@ -181,6 +262,37 @@ class Proxy:
         self._emit(server_in, msg)
 
     def _filter_response(self, msg: Any, server_in: Optional[IO] = None) -> Any:
+        try:
+            return self._filter_one(msg, server_in)
+        except RecursionError:
+            return self._withhold_too_deep(msg, server_in)
+
+    def _withhold_too_deep(self, msg: dict, server_in: Optional[IO]) -> Optional[dict]:
+        """Withhold a server message nested too deeply to scan, and answer for it.
+
+        An answer becomes an error for its request, so the client is not left
+        waiting. A request the server sent gets an error back, as a withheld
+        one does, and a notification is dropped.
+        """
+        mid = msg.get("id")
+        if "method" in msg:
+            self.audit(dir="server", method=msg.get("method"), withheld=True,
+                       reason=f"the message is {TOO_DEEP}")
+            if _valid_id(mid) and server_in is not None:
+                self._emit(server_in, self._local_error(
+                    mid, "withheld", f"request withheld: it is {TOO_DEEP}"))
+            return None
+        entry = None
+        if _valid_id(mid):
+            with self._lock:
+                entry = self._pending.pop(mid, None)
+        self.audit(dir="result", method=entry[0] if entry else None, withheld=True,
+                   reason=f"the answer is {TOO_DEEP}")
+        if not _valid_id(mid):
+            return None
+        return self._local_error(mid, "withheld", f"result withheld: it is {TOO_DEEP}")
+
+    def _filter_one(self, msg: Any, server_in: Optional[IO] = None) -> Any:
         if not isinstance(msg, dict):
             # A JSON-RPC message is an object. A bare string or number, or a
             # list inside a batch, is not one, and passing it on unscanned
@@ -314,7 +426,18 @@ class Proxy:
             msg = self._filter_response(msg, server_in)
             if msg is None:
                 return
-        self._emit(client_out, msg)
+        try:
+            self._emit(client_out, msg)
+        except RecursionError:
+            # Since Python 3.14 json is bounded by the C stack, not a count, so
+            # a message it could read can still be too deep for it to write
+            # out. Withhold it and answer for it, instead of losing the reader.
+            for one in (msg if isinstance(msg, list) else [msg]):
+                if not isinstance(one, dict):
+                    continue
+                answer = self._withhold_too_deep(one, server_in)
+                if answer is not None:
+                    self._emit(client_out, answer)
 
     def _stdio_noise(self, line: str) -> None:
         """Report a server that writes something other than an MCP message.
@@ -386,6 +509,9 @@ class Proxy:
                 msg = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            except RecursionError:
+                self._refuse_too_deep(_envelope(line), sys.stdout)
+                continue
             try:
                 self.handle_client(msg, transport, sys.stdout)
             except TransportError as exc:
@@ -440,6 +566,9 @@ class Proxy:
             try:
                 msg = json.loads(line)
             except json.JSONDecodeError:
+                continue
+            except RecursionError:
+                self._refuse_too_deep(_envelope(line), sys.stdout)
                 continue
             try:
                 self.handle_client(msg, srv.stdin, sys.stdout)

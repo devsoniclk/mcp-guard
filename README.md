@@ -293,6 +293,8 @@ It loads the file, enforces the same checks startup does, prints what the policy
 
 A server that writes something other than a JSON-RPC message to stdout is breaking the stdio binding. mcp-guard does not forward that line to the client, and does not swallow it either: it is recorded in the audit log (redacted and cut to 200 characters) and the first few are named on stderr, so a banner or a stray log line does not pass for a working server.
 
+A message nested so deeply that Python's recursion limit stops the check, hundreds of levels down, is not forwarded either, in any direction, and the proxy keeps running. A client request is refused (`kind: "blocked"`), an answer is replaced by an error for its request (`kind: "withheld"`, or `"transport"` when an HTTP answer is too deep for `json` to parse), a request from the server gets an error back, and a notification is dropped. Over stdio this holds even for a line too deep to parse, whose id is read without parsing the rest. There is no depth limit as such, so a real schema is never refused for its shape.
+
 ## The audit log
 
 `--audit audit.jsonl` records every decision as one JSON line: what was asked, whether it was allowed, why not, what was redacted, what looked like injection, and what was marked untrusted. The file rotates by size so a long-running session cannot fill a disk: `--audit-max-bytes` sets the limit (5 MB by default, `0` never rotates) and `--audit-keep` how many rotated files to keep (3).

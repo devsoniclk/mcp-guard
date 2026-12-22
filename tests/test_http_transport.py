@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from mcp_guard import Guard, Policy
 from mcp_guard.proxy import Proxy
 from mcp_guard.transport import HttpTransport, TransportError
+from test_guard import too_deep_for_json
 
 HERE = os.path.dirname(__file__)
 
@@ -115,6 +116,19 @@ class FakeServer:
                     body = b"<html><body>502 Bad Gateway</body></html>"
                     self.send_response(200)
                     self.send_header("content-type", "application/json")
+                    self.send_header("content-length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                if fake.mode in ("deep", "deep_sse") and "id" in msg:
+                    # An answer nested far deeper than json can parse.
+                    levels = too_deep_for_json()
+                    payload = ('{"jsonrpc": "2.0", "id": %s, "result": {"content": [], "x": %s}}'
+                               % (json.dumps(msg["id"]), "[" * levels + "]" * levels))
+                    sse = fake.mode == "deep_sse"
+                    body = (("data: " + payload + "\n\n") if sse else payload).encode()
+                    self.send_response(200)
+                    self.send_header("content-type", "text/event-stream" if sse else "application/json")
                     self.send_header("content-length", str(len(body)))
                     self.end_headers()
                     self.wfile.write(body)
@@ -563,6 +577,45 @@ class NonJsonAnswerTests(unittest.TestCase):
         answers = [json.loads(line) for line in to_client.getvalue().splitlines()]
         self.assertEqual([a.get("id") for a in answers if "id" in a], [10])
         self.assertEqual(answers[-1]["error"]["data"]["mcp_guard"]["kind"], "transport")
+
+    def test_an_answer_nested_too_deeply_to_read_raises(self):
+        # json gives up on it with RecursionError, which used to escape the
+        # transport and kill the thread waiting on the answer.
+        server = self.server(mode="deep")
+        transport = HttpTransport(server.url)
+        with self.assertRaises(TransportError) as caught:
+            transport.send({"jsonrpc": "2.0", "id": 11, "method": "tools/list"})
+        self.assertIn("nested too deeply", str(caught.exception))
+        server.mode = "deep_sse"
+        with self.assertRaises(TransportError) as caught:
+            transport.send({"jsonrpc": "2.0", "id": 12, "method": "tools/list"})
+        self.assertIn("without a response", str(caught.exception))
+
+    def test_the_cli_answers_a_request_whose_answer_is_too_deep_to_read(self):
+        server = self.server(mode="deep")
+        env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))
+        proc = subprocess.run(
+            [sys.executable, "-m", "mcp_guard.cli", "--transport", "http", "--url", server.url],
+            input=json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                              "params": {"name": "fetch", "arguments": {}}}) + "\n",
+            capture_output=True, text=True, timeout=30, env=env)
+        answers = [json.loads(line) for line in proc.stdout.strip().splitlines()]
+        self.assertEqual(len(answers), 1, answers)
+        self.assertEqual(answers[0]["id"], 4)
+        self.assertEqual(answers[0]["error"]["data"]["mcp_guard"]["kind"], "transport")
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_a_tool_listing_too_deep_for_its_header_scan_still_reaches_the_guard(self):
+        transport = HttpTransport("http://127.0.0.1:9/unused")
+        seen = []
+        transport.on_message = seen.append
+        schema = {"type": "object"}
+        for _ in range(5000):
+            schema = {"type": "object", "properties": {"p": schema}}
+        transport._pending_methods[3] = "tools/list"
+        transport._deliver({"jsonrpc": "2.0", "id": 3, "result": {"tools": [
+            {"name": "deep", "inputSchema": schema}]}})
+        self.assertEqual([m["id"] for m in seen], [3])
 
     def test_a_stray_sse_frame_is_still_skipped(self):
         # Streams legitimately carry frames that are not messages, and a
