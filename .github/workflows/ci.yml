@@ -30,3 +30,6 @@ jobs:
           /tmp/venv/bin/pip install --quiet dist/*.whl
           /tmp/venv/bin/mcp-guard demo
           /tmp/venv/bin/mcp-guard --check-policy --policy examples/policy.json
+      - name: Run the corpus from the installed wheel, outside the checkout
+        working-directory: /tmp
+        run: /tmp/venv/bin/python -m mcp_guard.corpus --quiet

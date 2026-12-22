@@ -15,6 +15,10 @@ keywords = ["mcp", "model-context-protocol", "ai-security", "prompt-injection", 
 mcp-guard = "mcp_guard.cli:main"
 
 [tool.setuptools]
-# Explicit, because the repo also holds corpus/ at the top level and automatic
-# discovery refuses a flat layout with more than one top-level directory.
+# Explicit, so automatic discovery of the flat layout never has to guess.
 packages = ["mcp_guard"]
+
+[tool.setuptools.package-data]
+# The attack corpus is data the package reads, so `python -m mcp_guard.corpus`
+# works from an installed wheel and not only from a checkout.
+mcp_guard = ["corpus.json"]
