@@ -293,6 +293,15 @@ class HttpTransport:
             if request_id is not None:
                 with self._stream_lock:
                     self._inflight.pop(request_id, None)
+        if isinstance(method, str) and "id" in msg and msg["id"] in self._pending_methods:
+            # The answer to a request comes on its own response or nowhere, and
+            # this transport cannot resume a stream, so a body or stream that
+            # ended without it means the client would wait forever.
+            if request_id is not None and request_id in self._cancelled:
+                self._cancelled.discard(request_id)
+                return
+            self._pending_methods.pop(msg["id"], None)
+            raise TransportError(f"{self.url} ended its answer to {method} without a response")
 
     def _open_stream(self, response) -> None:
         """Read a long-lived SSE response on its own thread."""

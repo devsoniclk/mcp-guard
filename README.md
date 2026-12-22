@@ -174,7 +174,9 @@ still goes through the policy.
 `--header` repeats, for whatever the server needs. Clients start mcp-guard without a shell, so `$TOKEN` would be sent as those six characters; write `${NAME}` instead and mcp-guard puts in the environment variable `NAME`, which keeps the token out of the args. A variable that is not set stops startup with its name. `--http-timeout` sets the
 per-request timeout in seconds (30 by default). Answers that arrive as an SSE
 stream are filtered exactly like a JSON body: redaction and injection detection
-do not care which shape the bytes took.
+do not care which shape the bytes took. A stream or body that ends without the answer to its
+request is answered with an error rather than left waiting, because mcp-guard
+does not resume a dropped stream.
 
 A client that cancels a call the way a stdio client does (`notifications/cancelled`) has that call abandoned: Streamable HTTP has no cancelled notification, so mcp-guard closes the request's response stream, which is the cancellation that transport defines. Requests are dispatched on worker threads for this reason, so the client's next message is read while a call is still out.
 
