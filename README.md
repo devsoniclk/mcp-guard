@@ -337,7 +337,7 @@ Pattern-based defences reduce risk but don't eliminate it. Determined injection 
 
 ## Attack corpus
 
-`corpus/cases.json` is a list of messages a client or a server can send, each
+`mcp_guard/corpus.json` is a list of messages a client or a server can send, each
 with the decision mcp-guard should make: 12 tool calls, 10 results, 2 listings.
 A call case says allow or block. A result case says whether injection should be
 flagged and which secret kinds redacted. A listing case covers a poisoned tool

@@ -21,7 +21,7 @@ python -m mcp_guard.corpus       # 24 messages, each with the decision it should
 
 ## Where to start
 
-Look for issues labelled [good first issue](https://github.com/devsoniclk/mcp-guard/labels/good%20first%20issue). Comment on one to say you are taking it. Easy wins that need no issue: more secret patterns, more argument deny rules, a new case in `corpus/cases.json`, doc fixes.
+Look for issues labelled [good first issue](https://github.com/devsoniclk/mcp-guard/labels/good%20first%20issue). Comment on one to say you are taking it. Easy wins that need no issue: more secret patterns, more argument deny rules, a new case in `mcp_guard/corpus.json`, doc fixes.
 
 ## Pull requests
 

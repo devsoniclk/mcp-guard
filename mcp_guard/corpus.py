@@ -3,8 +3,9 @@
     python -m mcp_guard.corpus            # print a table and a summary
     python -m mcp_guard.corpus --quiet    # summary only, exit 1 on any miss
 
-The corpus is data (corpus/cases.json), not code, so a case can be added
-without touching the guard. Tests run the same file.
+The corpus is data (mcp_guard/corpus.json), not code, so a case can be added
+without touching the guard. Tests run the same file. It ships inside the
+package, so the command works from an installed wheel, not only a checkout.
 """
 import argparse
 import json
@@ -13,8 +14,7 @@ import sys
 
 from .policy import Guard, Policy
 
-DEFAULT_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                            "corpus", "cases.json")
+DEFAULT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "corpus.json")
 
 
 def load(path=None):
@@ -61,7 +61,7 @@ def run(cases):
 def main(argv=None):
     p = argparse.ArgumentParser(prog="mcp-guard corpus",
                                 description="Run the attack corpus against the guard.")
-    p.add_argument("--path", help="cases file (default corpus/cases.json)")
+    p.add_argument("--path", help="cases file (default: the corpus shipped with mcp-guard)")
     p.add_argument("--quiet", action="store_true", help="print only the summary")
     a = p.parse_args(argv)
     cases = load(a.path)

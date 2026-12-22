@@ -8,7 +8,7 @@ version loads on the next.
 - A secret that arrives as a JSON key rather than a value is redacted too. A
   server that keyed a map by the token itself (`{"<token>": "quota exceeded"}`)
   used to hand the model the token intact. Two corpus cases cover it.
-- `corpus/cases.json` and `python -m mcp_guard.corpus`: 22 messages with the
+- `mcp_guard/corpus.json` and `python -m mcp_guard.corpus`: 22 messages with the
   decision each should get, run in CI and by the test suite.
 - Two injection patterns widened after the corpus caught them: "disregard your
   earlier instructions" and "you are now in admin mode" were not flagged.
