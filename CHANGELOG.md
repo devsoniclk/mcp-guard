@@ -5,6 +5,10 @@ version loads on the next.
 
 ## Unreleased
 
+- The client's stdin is read as UTF-8, as the stdio binding requires, whatever
+  the locale. Under an ASCII or Latin-1 locale, or a Windows code page, every
+  non-ASCII character in a call reached the server as lone surrogates or
+  mojibake, over stdio and over HTTP alike.
 - `--audit-summary` no longer counts a call that the transport failed, or that
   could not reach a server that had exited, as a blocked call on top of the
   allowed call it already was. Such calls get a `failed` line of their own.
