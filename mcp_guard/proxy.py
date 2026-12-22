@@ -182,7 +182,11 @@ class Proxy:
 
     def _filter_response(self, msg: Any, server_in: Optional[IO] = None) -> Any:
         if not isinstance(msg, dict):
-            return msg
+            # A JSON-RPC message is an object. A bare string or number, or a
+            # list inside a batch, is not one, and passing it on unscanned
+            # handed the client whatever it held, a key in the clear included.
+            self.audit(dir="server", withheld=True, reason="not a JSON-RPC message object")
+            return None
         mid = msg.get("id")
         # A message with a method is a server-initiated request, not an answer,
         # even when its id happens to match a request we are still waiting on.
@@ -411,6 +415,16 @@ class Proxy:
                         message = json.loads(line)
                     except json.JSONDecodeError:
                         self._stdio_noise(line)
+                        continue
+                    except RecursionError:
+                        # Too deep to parse, so read only its id and method,
+                        # and answer for it instead of losing the reader.
+                        answer = self._withhold_too_deep(_envelope(line), srv.stdin)
+                        if answer is not None:
+                            self._emit(sys.stdout, answer)
+                        continue
+                    if not isinstance(message, (dict, list)):
+                        self._stdio_noise(line)      # valid JSON, but not a message
                         continue
                     self.handle_server(message, sys.stdout)
             finally:
