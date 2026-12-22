@@ -131,6 +131,44 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("no audit log", proc.stderr)
 
 
+class SummaryCountsWhatTheProxyWrites(unittest.TestCase):
+    """The summary is read from logs the proxy wrote, so test it on those."""
+
+    def test_a_flagged_call_is_one_allowed_call(self):
+        path = os.path.join(_dir(), "audit.jsonl")
+        policy = Policy(taint={"sources": ["fetch"], "sinks": ["write_file"], "mode": "flag"})
+        proxy = Proxy(Guard(policy), [], path)
+        to_server, to_client = io.StringIO(), io.StringIO()
+        proxy.handle_client({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                             "params": {"name": "fetch", "arguments": {}}}, to_server, to_client)
+        proxy.handle_server({"jsonrpc": "2.0", "id": 1, "result": {
+            "content": [{"type": "text", "text": "a page"}]}}, to_client)
+        proxy.handle_client({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                             "params": {"name": "write_file", "arguments": {}}},
+                            to_server, to_client)
+        counts = summarize(path)["by_dir"]
+        self.assertEqual(counts["call_allowed"], 2)
+        self.assertEqual(counts["call_warned"], 1)
+        self.assertEqual(counts.get("call_blocked", 0), 0)
+
+    def test_a_cancellation_is_not_a_blocked_call(self):
+        class Cancellable(io.StringIO):
+            def cancel(self, request_id):
+                return True
+
+        path = os.path.join(_dir(), "audit.jsonl")
+        proxy = Proxy(Guard(Policy()), [], path)
+        to_server, to_client = Cancellable(), io.StringIO()
+        proxy.handle_client({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                             "params": {"name": "slow", "arguments": {}}}, to_server, to_client)
+        proxy.handle_client({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                             "params": {"requestId": 1}}, to_server, to_client)
+        summary = summarize(path)
+        self.assertEqual(summary["by_dir"]["call_allowed"], 1)
+        self.assertEqual(summary["by_dir"].get("call_blocked", 0), 0)
+        self.assertIn("1 allowed, 0 blocked", format_summary(summary))
+
+
 class SummaryReadabilityTests(unittest.TestCase):
     def test_a_long_reason_is_marked_as_cut(self):
         from mcp_guard.audit import _short_reason

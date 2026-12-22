@@ -98,7 +98,9 @@ def summarize(path: str) -> Dict[str, Any]:
         if isinstance(ts, (int, float)):
             first = ts if first is None else min(first, ts)
             last = ts if last is None else max(last, ts)
-        if event.get("dir") == "call":
+        if event.get("dir") == "call" and "cancelled" not in event:
+            # A cancellation is recorded under "call" too, but it is the client
+            # abandoning a request, not a call the guard decided on.
             if event.get("allowed"):
                 counts["call_allowed"] += 1
             else:
