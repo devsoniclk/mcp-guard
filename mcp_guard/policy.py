@@ -480,12 +480,14 @@ class Guard:
                 out: Dict[Any, Any] = {}
                 for k, v in o.items():
                     if isinstance(k, str):
-                        # a secret used as a key is still a secret the model would
-                        # read; redact it and keep the shape of the result
+                        # A key is text the model reads, as a value is: an
+                        # instruction there (a parameter name in a tool schema)
+                        # is still an instruction, and a secret is still a
+                        # secret, so redact it and keep the shape of the result.
+                        report["injection"] += self.injection_hits(k)
                         redacted, hits = self.redact(k)
                         report["redacted"] += hits
                         if hits:
-                            report["injection"] += self.injection_hits(k)
                             seen.append(redacted)
                             k = _unique_key(out, redacted)
                     out[k] = walk(v)
