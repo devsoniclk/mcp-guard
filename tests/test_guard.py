@@ -668,10 +668,6 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(msgs[2]["result"]["isError"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class MoreSecretPatternTests(unittest.TestCase):
     """The keys people actually paste, not only the ones with a neat prefix."""
 
@@ -763,3 +759,7 @@ class MoreSecretPatternTests(unittest.TestCase):
         txt, hits = self._redacted(f"{key}\nnext: rotate it")
         self.assertEqual(txt, "[REDACTED:private_key]\nnext: rotate it")
         self.assertEqual(hits, ["private_key"])
+
+
+if __name__ == "__main__":
+    unittest.main()

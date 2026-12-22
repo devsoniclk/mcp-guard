@@ -423,10 +423,6 @@ class HttpTransportTests(unittest.TestCase):
         self.assertNotIn("Traceback", proc.stderr)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class NonJsonAnswerTests(unittest.TestCase):
     """A body that is not JSON-RPC must not leave the client waiting forever."""
 
@@ -508,3 +504,7 @@ class NonJsonAnswerTests(unittest.TestCase):
         transport.on_message = seen.append
         transport.send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertEqual(seen[0]["id"], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -26,10 +26,6 @@ class DemoTests(unittest.TestCase):
         self.assertNotEqual(out.returncode, 0)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class StartFailureTests(unittest.TestCase):
     def test_missing_server_command_is_a_message_not_a_traceback(self):
         out = subprocess.run([sys.executable, "-m", "mcp_guard.cli", "--", "no-such-server-xyz"],
@@ -38,3 +34,7 @@ class StartFailureTests(unittest.TestCase):
         self.assertIn("cannot start", out.stderr)
         self.assertIn("on PATH", out.stderr)
         self.assertNotIn("Traceback", out.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
