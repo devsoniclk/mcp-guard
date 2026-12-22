@@ -5,6 +5,10 @@ version loads on the next.
 
 ## Unreleased
 
+- Server output that is valid JSON but not a message object, such as a bare
+  string or number on stdout or a string inside a batch, is no longer passed
+  to the client. It skipped redaction and the injection scan; over stdio it is
+  now reported as noise like any other stray line.
 - `"classifier": {"mode": "off"}` turns the classifier off. The policy check
   accepted it, but the command still ran on every result and a yes from it
   still flagged the result. `--check-policy` reports it as off.
