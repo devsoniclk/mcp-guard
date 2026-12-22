@@ -48,6 +48,19 @@ class TransportError(RuntimeError):
     """The remote server could not be reached, or answered nothing usable."""
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse to follow a redirect, so the 3xx is raised as an HTTPError.
+
+    urllib follows 301, 302 and 303 for a POST by sending a GET, without the
+    body, to wherever Location says, with every header the request had. An
+    Authorization header went to another host that way, over plain HTTP too,
+    and that host's answer was taken as the server's.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class HttpTransport:
     def __init__(self, url: str, headers: Optional[Dict[str, str]] = None,
                  timeout: float = 30.0,
@@ -89,6 +102,7 @@ class HttpTransport:
         self._cancelled: set = set()
         self._start_lock = threading.Lock()
         self._workers: List[threading.Thread] = []
+        self._opener = urllib.request.build_opener(_NoRedirect)
 
     # -- the file-like side the proxy writes to -----------------------------
     # The proxy treats whatever it forwards to as a stream, so this accepts a
@@ -246,8 +260,14 @@ class HttpTransport:
         )
         self.sent += 1
         try:
-            response = urllib.request.urlopen(request, timeout=self.timeout)
+            response = self._opener.open(request, timeout=self.timeout)
         except urllib.error.HTTPError as exc:
+            if 300 <= exc.code < 400:
+                raise TransportError(
+                    f"HTTP {exc.code} from {self.url} redirects to "
+                    f"{exc.headers.get('location') or 'nowhere'}; mcp-guard does not follow "
+                    "redirects, so its headers never go to another address. If that "
+                    "address is the server, give it as --url") from None
             detail = exc.read()[:400].decode("utf-8", "replace")
             raise TransportError(f"HTTP {exc.code} from {self.url}: {detail}") from None
         except urllib.error.URLError as exc:

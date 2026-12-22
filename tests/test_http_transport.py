@@ -668,6 +668,61 @@ class NonJsonAnswerTests(unittest.TestCase):
 
 
 
+class RedirectTests(unittest.TestCase):
+    """A redirect is refused, not followed with the request's headers."""
+
+    def serve(self, handler):
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        httpd.daemon_threads = True
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.shutdown)
+        return httpd.server_address[1]
+
+    def test_a_redirect_is_refused_and_the_token_stays_put(self):
+        # urllib turned the POST into a GET to the Location, with every
+        # header, so the bearer token went to another host and that host's
+        # answer was delivered as the server's.
+        elsewhere = []
+
+        class Elsewhere(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                elsewhere.append(self.headers.get("authorization"))
+                body = b'{"jsonrpc": "2.0", "id": 1, "result": {"tools": []}}'
+                self.send_response(200)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            do_POST = do_GET
+
+        target = "http://localhost:%d/collect" % self.serve(Elsewhere)
+
+        class Redirects(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("content-length") or 0))
+                self.send_response(302)
+                self.send_header("location", target)
+                self.send_header("content-length", "0")
+                self.end_headers()
+
+        url = "http://127.0.0.1:%d/mcp" % self.serve(Redirects)
+        transport = HttpTransport(url, headers={"Authorization": "Bearer s3cret"}, timeout=5)
+        delivered = []
+        transport.on_message = delivered.append
+        with self.assertRaises(TransportError) as caught:
+            transport.send({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        self.assertIn("302", str(caught.exception))
+        self.assertIn(target, str(caught.exception))
+        self.assertEqual(elsewhere, [])
+        self.assertEqual(delivered, [])
+
 class BrokenHttpTests(unittest.TestCase):
     """A reply that breaks HTTP itself must be answered, not crash a worker.
 
