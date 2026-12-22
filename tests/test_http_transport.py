@@ -403,6 +403,19 @@ class HttpTransportTests(unittest.TestCase):
         self.assertEqual([c for c in server.calls if c.get("method") == "notifications/cancelled"],
                          [], "Streamable HTTP has no cancelled notification")
 
+    def test_a_cancel_that_names_no_request_is_ignored(self):
+        # A list as requestId used to raise TypeError out of the client loop
+        # and stop the proxy; true was taken for request 1.
+        import io
+        proxy, to_client = _proxy()
+        transport = HttpTransport("http://127.0.0.1:9/unused")
+        proxy._pending[1] = ("tools/call", "fetch")
+        for target in ([1], {"id": 1}, True):
+            proxy.handle_client({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                                 "params": {"requestId": target}}, transport, io.StringIO())
+        self.assertEqual(transport._cancelled, set())
+        self.assertIn(1, proxy._pending)
+
     def test_over_stdio_the_cancelled_notification_is_still_forwarded(self):
         proxy, to_server, to_client = self._stdio_proxy()
         proxy.handle_client({"jsonrpc": "2.0", "method": "notifications/cancelled",

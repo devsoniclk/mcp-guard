@@ -208,9 +208,12 @@ class Proxy:
             # than a notification the server would reject.
             params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
             target = params.get("requestId")
-            cancelled = bool(server_in.cancel(target)) if target is not None else False
-            with self._lock:
-                self._pending.pop(target, None)
+            # Only a string or a number names a request. A list cannot be
+            # looked up at all, and true would cancel request 1.
+            cancelled = bool(server_in.cancel(target)) if _valid_id(target) else False
+            if _valid_id(target):
+                with self._lock:
+                    self._pending.pop(target, None)
             self.audit(dir="call", method=method, request_id=target, cancelled=cancelled)
             return
         if method in SCANNED_METHODS:
