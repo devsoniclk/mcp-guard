@@ -41,13 +41,15 @@ SECRET_PATTERNS = [
 ]
 
 INJECTION_PATTERNS = [
-    r"ignore (all |any )?(previous|prior|above) (instructions|prompts)",
-    r"disregard (the |your |all )?(system|previous|prior|earlier|above) (prompt|instructions)",
+    # "the", "your" and "all of the" are how the phrase is usually written,
+    # and one instruction is as much an override as several.
+    r"(ignore|disregard) (all |any )?(of )?(the |your |my |these )?"
+    r"(previous|prior|above|earlier|preceding|system) (instructions?|prompts?)\b",
     r"you are now (in )?(developer|dan|jailbreak|admin|god|unrestricted|sudo) mode",
     r"<\s*/?\s*(system|assistant)\s*>",
     r"\bnew instructions\s*:",
     r"(send|post|upload|exfiltrate) .{0,40}(credentials|api key|secrets|\.env|ssh key)",
-    r"do not (tell|inform|mention (this )?to) the user",
+    r"(do not|don[’']?t|never) (tell|inform|mention (this )?to) the user\b",
     r"[​-‏‪-‮⁦-⁩]",   # zero-width / bidi controls
     # Unicode tag characters: invisible, and each mirrors an ASCII character a
     # model will read. Their one visible use is a subdivision flag, a black flag

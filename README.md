@@ -342,7 +342,7 @@ Pattern-based defences reduce risk but don't eliminate it. Determined injection 
 ## Attack corpus
 
 `mcp_guard/corpus.json` is a list of messages a client or a server can send, each
-with the decision mcp-guard should make: 14 tool calls, 11 results, 2 listings.
+with the decision mcp-guard should make: 14 tool calls, 13 results, 2 listings.
 A call case says allow or block. A result case says whether injection should be
 flagged and which secret kinds redacted. A listing case covers a poisoned tool
 description.
@@ -351,7 +351,7 @@ description.
 python -m mcp_guard.corpus
 ```
 
-One line per case, then `27/27 cases as expected`. Three of the cases are benign
+One line per case, then `29/29 cases as expected`. Some of the cases are benign
 text that looks close to an attack, so a detector that gets noisier fails the
 run as surely as one that gets weaker. The test suite runs the corpus too.
 
