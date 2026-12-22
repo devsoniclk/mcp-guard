@@ -929,6 +929,25 @@ class GuardTests(unittest.TestCase):
         self.assertNotIn("ghp_QQQQ", stderr.getvalue())
         self.assertLessEqual(len(events[0]["noise"]), 200)
 
+    def test_client_text_is_read_as_utf8_whatever_the_locale(self):
+        # The stdio binding is UTF-8, but Python decodes stdin with the
+        # locale's encoding. Under an ASCII locale (UTF-8 mode off, as on a
+        # server with LANG=C, or a Windows code page) a non-ASCII argument
+        # reached the server as lone surrogates instead of the text sent.
+        env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE), LC_ALL="C", LANG="C",
+                   PYTHONCOERCECLOCALE="0")
+        env.pop("PYTHONUTF8", None)
+        env.pop("PYTHONIOENCODING", None)
+        call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "read_file", "arguments": {"echo": "caf\u00e9 \u65e5\u672c"}}}
+        proc = subprocess.run(
+            [sys.executable, "-X", "utf8=0", "-m", "mcp_guard.cli", "--",
+             sys.executable, os.path.join(HERE, "fake_server.py")],
+            input=(json.dumps(call, ensure_ascii=False) + "\n").encode("utf-8"),
+            capture_output=True, timeout=20, env=env)
+        answer = json.loads(proc.stdout.decode("utf-8"))
+        self.assertEqual(answer["result"]["content"][0]["text"], "caf\u00e9 \u65e5\u672c")
+
     def test_end_to_end_proxy(self):
         env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))
         proc = subprocess.run(

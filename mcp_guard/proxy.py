@@ -71,6 +71,22 @@ def _envelope(text: str) -> Dict[str, Any]:
     return found
 
 
+def _client_input() -> IO:
+    """The client's side of stdin, read as UTF-8 whatever the locale says.
+
+    The stdio binding is UTF-8. Python decodes stdin with the locale's
+    encoding, so under a Latin-1 or ASCII locale, or on Windows, every
+    non-ASCII character a client sent reached the server as mojibake or lone
+    surrogates.
+    """
+    stream = sys.stdin
+    try:
+        stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError, OSError):
+        pass                               # not a text stream we can retune
+    return stream
+
+
 def _valid_id(mid: Any) -> bool:
     return isinstance(mid, (str, int, float)) and not isinstance(mid, bool)
 
@@ -505,7 +521,7 @@ class Proxy:
         transport.on_message = lambda msg: self.handle_server(msg, sys.stdout, transport)
         if getattr(transport, "on_error", None) is None and hasattr(transport, "on_error"):
             transport.on_error = lambda mid, exc: self._transport_failed(sys.stdout, mid, exc)
-        for line in sys.stdin:
+        for line in _client_input():
             if not line.strip():
                 continue
             try:
@@ -563,7 +579,7 @@ class Proxy:
 
         pump = threading.Thread(target=pump_server, daemon=True)
         pump.start()
-        for line in sys.stdin:
+        for line in _client_input():
             if not line.strip():
                 continue
             try:

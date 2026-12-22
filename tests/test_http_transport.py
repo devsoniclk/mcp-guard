@@ -458,6 +458,31 @@ class HttpTransportTests(unittest.TestCase):
         self.assertEqual(answer["id"], 1)
         self.assertEqual(server.headers_seen[0].get("authorization"), "Bearer s3cret")
 
+    def test_client_text_reaches_the_server_as_utf8_whatever_the_locale(self):
+        # Under an ASCII locale stdin was decoded as ASCII, so the server was
+        # sent lone surrogates in place of every non-ASCII character.
+        server = self.server()
+        env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE), LC_ALL="C", LANG="C",
+                   PYTHONCOERCECLOCALE="0")
+        env.pop("PYTHONUTF8", None)
+        env.pop("PYTHONIOENCODING", None)
+        call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "search", "arguments": {"q": "caf\u00e9 \u65e5\u672c"}}}
+        proc = subprocess.Popen(
+            [sys.executable, "-X", "utf8=0", "-m", "mcp_guard.cli", "--transport", "http",
+             "--url", server.url],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        self.addCleanup(proc.kill)
+        proc.stdin.write((json.dumps(call, ensure_ascii=False) + "\n").encode("utf-8"))
+        proc.stdin.flush()
+        answer = json.loads(proc.stdout.readline())
+        proc.stdin.close()
+        proc.wait(timeout=30)
+        proc.stdout.close()
+        proc.stderr.close()
+        self.assertEqual(answer["id"], 1)
+        self.assertEqual(server.calls[0]["params"]["arguments"]["q"], "caf\u00e9 \u65e5\u672c")
+
     def test_an_unset_variable_in_a_header_stops_startup_with_its_name(self):
         env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))
         env.pop("MCP_TEST_UNSET", None)
