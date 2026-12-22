@@ -139,7 +139,10 @@ class Proxy:
                 if not isinstance(tool, str):
                     tool = str(tool)
                 d = self.guard.check_call(tool, args)
-                self.audit(dir="call", tool=tool, allowed=d.allow, reason=d.reason)
+                # One event per call, warning included, so the audit summary
+                # counts a flagged call once rather than as two allowed calls.
+                warned = {"warning": d.warning} if d.warning else {}
+                self.audit(dir="call", tool=tool, allowed=d.allow, reason=d.reason, **warned)
                 answers = params.get("inputResponses")
                 if answers is None and isinstance(args, dict):
                     answers = args.get("inputResponses")
@@ -148,8 +151,6 @@ class Proxy:
                     # on, on the same footing as a page it fetched.
                     self.guard.mark_untrusted(f"answers to input requests for {tool}")
                     self.audit(dir="taint", source=f"input responses for {tool}", method="tools/call")
-                if d.warning:
-                    self.audit(dir="call", tool=tool, allowed=True, warning=d.warning)
                 if not d.allow:
                     if has_id:
                         self._emit(client_out, {"jsonrpc": "2.0", "id": msg["id"], "result": {
