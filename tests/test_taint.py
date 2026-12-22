@@ -56,6 +56,25 @@ class TaintPolicyTests(unittest.TestCase):
         self.assertFalse(g.check_call("write_file", {}, now=1005).allow)
         self.assertTrue(g.check_call("write_file", {}, now=1010).allow)
 
+    def test_a_call_refused_by_taint_uses_no_rate_limit_quota(self):
+        # An agent retrying a write while the session is tainted must not burn
+        # the quota, or its first real write after the taint clears is refused.
+        rule = dict(TAINT, ttl_seconds=10)
+        g = Guard(Policy(taint=rule, rate_limit_per_min=2))
+        g.mark_untrusted("fetch", now=1000)
+        for t in (1001, 1002, 1003):
+            self.assertIn("untrusted content", g.check_call("write_file", {}, now=t).reason)
+        self.assertTrue(g.check_call("write_file", {}, now=1011).allow)
+
+    def test_a_call_only_flagged_by_taint_still_counts_against_the_rate_limit(self):
+        rule = dict(TAINT, mode="flag")
+        g = Guard(Policy(taint=rule, rate_limit_per_min=1))
+        g.mark_untrusted("fetch", now=1000)
+        first = g.check_call("write_file", {}, now=1001)
+        self.assertTrue(first.allow)
+        self.assertTrue(first.warning)
+        self.assertIn("rate limit", g.check_call("write_file", {}, now=1002).reason)
+
     def test_a_second_read_refreshes_the_window(self):
         g = guard(ttl_seconds=10)
         g.mark_untrusted("fetch", now=1000)

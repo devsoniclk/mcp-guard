@@ -372,6 +372,7 @@ class Guard:
             why = validate({} if args is None else args, schema)
             if why:
                 return Decision(False, f"arguments rejected by schema: {why}")
+        q = None
         if self.p.rate_limit_per_min:
             now = time.time() if now is None else now
             q = self._calls[tool]
@@ -379,13 +380,18 @@ class Guard:
                 q.popleft()
             if len(q) >= self.p.rate_limit_per_min:
                 return Decision(False, f"rate limit {self.p.rate_limit_per_min}/min exceeded for '{tool}'")
-            q.append(now)
+        decision = Decision(True)
         taint = self.taint_reason(tool, now)
         if taint:
-            if self.p.taint.get("mode", "block") == "flag":
-                return Decision(True, warning=taint)
-            return Decision(False, taint)
-        return Decision(True)
+            if self.p.taint.get("mode", "block") != "flag":
+                return Decision(False, taint)
+            decision = Decision(True, warning=taint)
+        # Only a call that goes to the server uses up quota. A call the taint
+        # rule refused never ran, and counting it would refuse the next real
+        # call once the taint clears.
+        if q is not None:
+            q.append(now)
+        return decision
 
     def check_resource(self, uri: str) -> Decision:
         """Whether a resources/read for this URI may go to the server.
