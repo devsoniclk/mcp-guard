@@ -172,6 +172,12 @@ class Proxy:
             if has_id:
                 with self._lock:
                     self._pending[msg["id"]] = (method, label)
+        elif has_id and isinstance(method, str):
+            # Every other request is tracked too, so its answer is known to be
+            # one. An answer to initialize or ping is not something the server
+            # sent unprompted, and must not taint the session as if it were.
+            with self._lock:
+                self._pending[msg["id"]] = (method, "")
         self._emit(server_in, msg)
 
     def _filter_response(self, msg: Any, server_in: Optional[IO] = None) -> Any:

@@ -169,6 +169,24 @@ class TaintProxyTests(unittest.TestCase):
         events = self.read_audit(path)
         self.assertTrue(any(e.get("dir") == "taint" for e in events))
 
+    def test_the_answer_to_a_client_request_does_not_taint_the_session(self):
+        # initialize and ping are not tool calls, but their answers are still
+        # answers: the client asked for them, so they are not server pushes.
+        proxy, path = self.proxy()
+        for mid, method in ((1, "initialize"), (2, "ping")):
+            to_server, to_client = io.StringIO(), io.StringIO()
+            proxy.handle_client({"jsonrpc": "2.0", "id": mid, "method": method, "params": {}},
+                                to_server, to_client)
+            proxy.handle_server({"jsonrpc": "2.0", "id": mid, "result": {}}, to_client, to_server)
+            self.assertEqual(json.loads(to_client.getvalue())["id"], mid)
+        to_server, to_client = io.StringIO(), io.StringIO()
+        proxy.handle_client({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                             "params": {"name": "write_file", "arguments": {"path": "/tmp/x"}}},
+                            to_server, to_client)
+        self.assertIn("write_file", to_server.getvalue())
+        self.assertEqual(to_client.getvalue(), "")
+        self.assertFalse(any(e.get("dir") == "taint" for e in self.read_audit(path)))
+
     def test_flag_mode_records_the_warning_and_still_forwards(self):
         proxy, path = self.proxy(mode="flag")
         to_server, to_client = io.StringIO(), io.StringIO()
