@@ -10,6 +10,9 @@ version loads on the next.
   push. Every session used to start with its write tools blocked for
   `ttl_seconds`. The same answer withheld for injection now gets an error
   instead of no reply at all.
+- Over Streamable HTTP, an SSE stream that ends before the answer to its
+  request, or a request answered with an empty body, gets the client an error.
+  The call used to wait until the client gave up.
 - `--audit-summary` counts the secrets redacted from, and the injection
   flagged in, messages a server sends on its own, such as a log notification or
   a sampling request. It used to count only those found in results.

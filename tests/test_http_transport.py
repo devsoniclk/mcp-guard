@@ -89,6 +89,26 @@ class FakeServer:
                     self.end_headers()
                     self.wfile.write(body)
                     return
+                if fake.mode == "dropped" and "id" in msg:
+                    # A stream that carries a progress note and then ends, the
+                    # way a restarted server or an idle proxy drops it, before
+                    # the answer was sent.
+                    note = {"jsonrpc": "2.0", "method": "notifications/progress",
+                            "params": {"progressToken": 1, "progress": 1}}
+                    body = ("data: " + json.dumps(note) + "\n\n").encode()
+                    self.send_response(200)
+                    self.send_header("content-type", "text/event-stream")
+                    self.send_header("content-length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                if fake.mode == "accepted":
+                    # 202 and no body, which is the answer to a notification,
+                    # given to a request.
+                    self.send_response(202)
+                    self.send_header("content-length", "0")
+                    self.end_headers()
+                    return
                 if fake.mode == "garbage":
                     # A broken gateway answering instead of the server: 200, a
                     # JSON content type, and a body that is not JSON-RPC.
@@ -494,6 +514,41 @@ class NonJsonAnswerTests(unittest.TestCase):
         path = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, path, True)
         return path
+
+    def test_a_stream_that_ends_without_the_answer_raises(self):
+        # Nothing will ever answer this request, so the client has to hear so
+        # rather than wait on it until it gives up.
+        server = self.server(mode="dropped")
+        transport = HttpTransport(server.url)
+        seen = []
+        transport.on_message = seen.append
+        with self.assertRaises(TransportError) as caught:
+            transport.send({"jsonrpc": "2.0", "id": 8, "method": "tools/call",
+                            "params": {"name": "slow_tool", "arguments": {}}})
+        self.assertIn("without a response", str(caught.exception))
+        self.assertEqual([m.get("method") for m in seen], ["notifications/progress"])
+
+    def test_an_empty_answer_to_a_request_raises(self):
+        server = self.server(mode="accepted")
+        transport = HttpTransport(server.url)
+        with self.assertRaises(TransportError) as caught:
+            transport.send({"jsonrpc": "2.0", "id": 9, "method": "tools/list"})
+        self.assertIn("without a response", str(caught.exception))
+        # A notification has no answer, and 202 with no body is the right one.
+        transport.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def test_the_client_hears_about_a_dropped_stream(self):
+        server = self.server(mode="dropped")
+        proxy, to_client = _proxy()
+        transport = HttpTransport(server.url, concurrent=True)
+        transport.on_message = lambda msg: proxy.handle_server(msg, to_client, transport)
+        transport.on_error = lambda mid, exc: proxy._transport_failed(to_client, mid, exc)
+        proxy.handle_client({"jsonrpc": "2.0", "id": 10, "method": "tools/call",
+                             "params": {"name": "slow_tool", "arguments": {}}}, transport, to_client)
+        transport.wait(5)
+        answers = [json.loads(line) for line in to_client.getvalue().splitlines()]
+        self.assertEqual([a.get("id") for a in answers if "id" in a], [10])
+        self.assertEqual(answers[-1]["error"]["data"]["mcp_guard"]["kind"], "transport")
 
     def test_a_stray_sse_frame_is_still_skipped(self):
         # Streams legitimately carry frames that are not messages, and a
