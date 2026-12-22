@@ -357,7 +357,9 @@ class Proxy:
         like any answer, so it is redacted before it is recorded or sent.
         """
         why, _ = self.guard.redact(str(exc))
-        self.audit(dir="call", allowed=False, reason=why)
+        # The policy allowed this call and recorded it so; what failed is the
+        # transport, which the summary must not count as a second, blocked call.
+        self.audit(dir="call", failed=True, reason=why)
         if mid is not None:
             # This error is the request's one answer, so it is no longer
             # pending: _fail_pending must not answer it a second time.
@@ -444,7 +446,7 @@ class Proxy:
             except (BrokenPipeError, ValueError):
                 # The server is gone. Answer the request that could not be sent,
                 # answer anything else still waiting, and stop reading.
-                self.audit(dir="call", allowed=False, reason="server exited")
+                self.audit(dir="call", failed=True, reason="server exited")
                 mid = msg.get("id") if isinstance(msg, dict) else None
                 if mid is not None:
                     with self._lock:

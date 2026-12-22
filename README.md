@@ -312,7 +312,7 @@ mcp-guard audit: audit.jsonl
   taint        2 source(s) marked untrusted
 ```
 
-It reads the rotated files too, and a damaged line is counted rather than aborting the report.
+It reads the rotated files too, and a damaged line is counted rather than aborting the report. A call the server never answered, because the HTTP transport failed or the server had exited, is counted once as the policy decided it, and on a `failed` line of its own, not as a blocked call.
 
 ## When the server dies
 
