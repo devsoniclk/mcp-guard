@@ -16,7 +16,7 @@ from .transport import TransportError
 # by the server and end up in the model's context, where a description can
 # carry instructions just as a tool result can.
 SCANNED_METHODS = ("tools/call", "resources/read", "prompts/get",
-                   "tools/list", "resources/list", "prompts/list")
+                   "tools/list", "resources/list", "resources/templates/list", "prompts/list")
 
 
 WITHHELD = object()      # the caller answers with an error instead of a result

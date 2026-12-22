@@ -76,7 +76,7 @@ _PIPE_TO_SHELL = (r"(?:^|\|)(?=[^|]*\b(?:curl|wget)\b)[^|]*\|\s*(?:sudo\s+(?:-\S
                   r"(?:\S*/)?(?:ba|z|da|k)?sh\b")
 
 # Listings: the entries a client turns into tool, resource or prompt choices.
-LISTING_METHODS = ("tools/list", "resources/list", "prompts/list")
+LISTING_METHODS = ("tools/list", "resources/list", "resources/templates/list", "prompts/list")
 LISTING_KEYS = ("tools", "resources", "prompts", "resourceTemplates")
 
 INJECTION_MODES = ("off", "flag", "block")

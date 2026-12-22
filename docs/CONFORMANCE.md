@@ -37,8 +37,9 @@ first:
   `_meta`, `resultType` and extension fields reach the other side unchanged on
   both transports.
 - **Server features**: `tools/call`, `tools/list`, `resources/read`,
-  `resources/list`, `prompts/get` and `prompts/list` results are scanned for
-  secrets and injection, and tool calls are checked against the policy.
+  `resources/list`, `resources/templates/list`, `prompts/get` and
+  `prompts/list` results are scanned for secrets and injection, and tool calls
+  are checked against the policy.
 
 ## Gaps, worst first
 
