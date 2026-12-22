@@ -478,6 +478,20 @@ class NonJsonAnswerTests(unittest.TestCase):
         self.assertEqual(answer["error"]["data"]["mcp_guard"]["kind"], "transport")
         self.assertIn("not JSON-RPC", answer["error"]["message"])
 
+    def test_a_failed_request_is_answered_once(self):
+        # The transport error answers the request. Answering it again when
+        # input ends, as though it were still out, gives one id two replies.
+        server = self.server(mode="garbage")
+        env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))
+        proc = subprocess.run(
+            [sys.executable, "-m", "mcp_guard.cli", "--transport", "http", "--url", server.url],
+            input=json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                              "params": {"name": "fetch", "arguments": {}}}) + "\n",
+            capture_output=True, text=True, timeout=30, env=env)
+        answers = [json.loads(line) for line in proc.stdout.strip().splitlines()]
+        self.assertEqual(len(answers), 1, answers)
+        self.assertIn("not JSON-RPC", answers[0]["error"]["message"])
+
     def test_a_secret_in_an_http_error_body_is_redacted_before_the_client_sees_it(self):
         # The body of a failed request is quoted in the error the client gets
         # and in the audit log, so it gets the same redaction as an answer.

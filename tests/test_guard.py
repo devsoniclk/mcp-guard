@@ -474,6 +474,30 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 3)
         self.assertNotIn("Traceback", proc.stderr)
 
+    def test_a_request_that_cannot_be_sent_is_answered_once(self):
+        # Send the second request only once the server is gone, so writing it
+        # fails. It is answered then, and must not be answered again with the
+        # requests that were still pending.
+        env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "mcp_guard.cli", "--", sys.executable,
+             os.path.join(HERE, "dying_server.py")],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, env=env)
+        self.addCleanup(proc.kill)
+        call = {"jsonrpc": "2.0", "method": "tools/call",
+                "params": {"name": "read_file", "arguments": {}}}
+        proc.stdin.write(json.dumps(dict(call, id=1)) + "\n")
+        proc.stdin.flush()
+        first = json.loads(proc.stdout.readline())   # sent once the server has exited
+        self.assertEqual(first["id"], 1)
+        proc.stdin.write(json.dumps(dict(call, id=2)) + "\n")
+        proc.stdin.flush()
+        out, err = proc.communicate(timeout=20)
+        ids = [json.loads(line)["id"] for line in out.splitlines() if line.strip()]
+        self.assertEqual(ids, [2], out)
+        self.assertNotIn("Traceback", err)
+
     def test_check_policy_reports_what_a_file_enforces(self):
         import contextlib
         import io

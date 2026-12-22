@@ -355,6 +355,10 @@ class Proxy:
         why, _ = self.guard.redact(str(exc))
         self.audit(dir="call", allowed=False, reason=why)
         if mid is not None:
+            # This error is the request's one answer, so it is no longer
+            # pending: _fail_pending must not answer it a second time.
+            with self._lock:
+                self._pending.pop(mid, None)
             self._emit(client_out, self._local_error(mid, "transport", why))
 
     def run_http(self, transport: Any) -> int:
@@ -426,6 +430,8 @@ class Proxy:
                 self.audit(dir="call", allowed=False, reason="server exited")
                 mid = msg.get("id") if isinstance(msg, dict) else None
                 if mid is not None:
+                    with self._lock:
+                        self._pending.pop(mid, None)   # answered here, not again below
                     self._emit(sys.stdout, self._local_error(
                         mid, "server_gone", "the server exited before this request was sent"))
                 self._fail_pending(sys.stdout, "the server exited")
