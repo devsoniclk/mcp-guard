@@ -7,6 +7,7 @@ guard still decides, not that the wire format parses.
 
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -665,6 +666,86 @@ class NonJsonAnswerTests(unittest.TestCase):
         transport.send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertEqual(seen[0]["id"], 2)
 
+
+
+class BrokenHttpTests(unittest.TestCase):
+    """A reply that breaks HTTP itself must be answered, not crash a worker.
+
+    http.client reports these as HTTPException, which is not an OSError, so
+    they escaped the transport's error handling: the worker thread died with
+    a traceback and the request went unanswered until stdin closed.
+    """
+
+    def raw_server(self, reply):
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(5)
+        self.addCleanup(listener.close)
+
+        def serve():
+            while True:
+                try:
+                    conn, _ = listener.accept()
+                except OSError:
+                    return
+                with conn:
+                    # Read the whole request first: closing with any of it
+                    # unread makes the kernel reset the connection, and the
+                    # client would see that instead of the reply.
+                    data = b""
+                    while b"\r\n\r\n" not in data:
+                        chunk = conn.recv(65536)
+                        if not chunk:
+                            break
+                        data += chunk
+                    head, _, body = data.partition(b"\r\n\r\n")
+                    length = 0
+                    for line in head.split(b"\r\n")[1:]:
+                        name, _, value = line.partition(b":")
+                        if name.strip().lower() == b"content-length":
+                            length = int(value.strip())
+                    while len(body) < length:
+                        chunk = conn.recv(65536)
+                        if not chunk:
+                            break
+                        body += chunk
+                    conn.sendall(reply)
+                    conn.shutdown(socket.SHUT_WR)
+                    time.sleep(0.1)
+
+        threading.Thread(target=serve, daemon=True).start()
+        return "http://127.0.0.1:%d/mcp" % listener.getsockname()[1]
+
+    # Another service on the port: its first line is not an HTTP status line.
+    NOT_HTTP = b"-ERR unknown command\r\n"
+    # A server that died part way through a body it gave the length of.
+    CUT_SHORT = (b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n"
+                 b"content-length: 500\r\n\r\n{\"jsonrpc\": \"2.0\", ")
+
+    def test_a_reply_that_is_not_http_becomes_a_transport_error(self):
+        transport = HttpTransport(self.raw_server(self.NOT_HTTP), timeout=5)
+        with self.assertRaises(TransportError) as caught:
+            transport.send({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        self.assertIn("BadStatusLine", str(caught.exception))
+
+    def test_a_body_cut_short_becomes_a_transport_error(self):
+        transport = HttpTransport(self.raw_server(self.CUT_SHORT), timeout=5)
+        with self.assertRaises(TransportError) as caught:
+            transport.send({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        self.assertIn("IncompleteRead", str(caught.exception))
+
+    def test_the_client_is_answered_while_input_is_still_open(self):
+        for reply in (self.NOT_HTTP, self.CUT_SHORT):
+            proxy, to_client = _proxy()
+            transport = HttpTransport(self.raw_server(reply), timeout=5, concurrent=True)
+            transport.on_message = lambda msg: proxy.handle_server(msg, to_client, transport)
+            transport.on_error = lambda mid, exc: proxy._transport_failed(to_client, mid, exc)
+            proxy.handle_client({"jsonrpc": "2.0", "id": 7, "method": "tools/list"},
+                                transport, to_client)
+            transport.wait(10)
+            answers = [json.loads(line) for line in to_client.getvalue().splitlines()]
+            self.assertEqual([a["id"] for a in answers], [7], reply)
+            self.assertEqual(answers[0]["error"]["data"]["mcp_guard"]["kind"], "transport")
 
 if __name__ == "__main__":
     unittest.main()

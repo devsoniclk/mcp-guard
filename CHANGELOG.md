@@ -5,6 +5,11 @@ version loads on the next.
 
 ## Unreleased
 
+- Over Streamable HTTP, a reply that is not HTTP at all (another service on
+  the port) or a body cut short of its length is answered with a transport
+  error. Both are raised by `http.client` as exceptions that are not
+  `OSError`, so they killed the worker thread with a traceback and the call
+  went unanswered until stdin closed.
 - The client's stdin is read as UTF-8, as the stdio binding requires, whatever
   the locale. Under an ASCII or Latin-1 locale, or a Windows code page, every
   non-ASCII character in a call reached the server as lone surrogates or
