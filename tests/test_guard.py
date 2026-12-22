@@ -56,9 +56,12 @@ class GuardTests(unittest.TestCase):
     def test_the_shell_pipe_rule_stays_fast_on_long_input(self):
         import time
         g = Guard(Policy())
-        start = time.perf_counter()
-        g.check_call("shell", {"cmd": "curl x | sudo " + "-a " * 5000 + "x"})
-        self.assertLess(time.perf_counter() - start, 1.0)
+        # The second is many downloads and no pipe: each "curl" used to scan
+        # to the end of the text again, which took seconds on 200 KB.
+        for cmd in ["curl x | sudo " + "-a " * 5000 + "x", "curl " * 40000]:
+            start = time.perf_counter()
+            g.check_call("shell", {"cmd": cmd})
+            self.assertLess(time.perf_counter() - start, 1.0, cmd[:20])
 
     def test_deny_rules_stay_fast_on_long_input(self):
         import time

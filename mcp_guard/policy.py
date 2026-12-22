@@ -69,8 +69,10 @@ _RM_R = r"(?:-[a-z]*r[a-z]*|--recursive)"
 _RM_F = r"(?:-[a-z]*f[a-z]*|--force)"
 # A download piped into a shell, directly, by path or through sudo. The shell
 # name must end the word, so "| shasum" and "| sha256sum" are not mistaken for
-# "| sh".
-_PIPE_TO_SHELL = (r"\b(?:curl|wget)\b[^|]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?"
+# "| sh". The match starts at a pipe segment, not at each "curl": starting at
+# every download rescanned the rest of the text once per download, which is
+# quadratic in a long argument.
+_PIPE_TO_SHELL = (r"(?:^|\|)(?=[^|]*\b(?:curl|wget)\b)[^|]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?"
                   r"(?:\S*/)?(?:ba|z|da|k)?sh\b")
 
 # Listings: the entries a client turns into tool, resource or prompt choices.

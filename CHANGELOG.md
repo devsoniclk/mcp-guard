@@ -10,6 +10,9 @@ version loads on the next.
   push. Every session used to start with its write tools blocked for
   `ttl_seconds`. The same answer withheld for injection now gets an error
   instead of no reply at all.
+- The download piped into a shell rule runs in linear time. An argument that
+  named `curl` many times with no pipe to a shell, such as 200 KB of it, took
+  seconds to check, during which the proxy read nothing else.
 - A request that failed (an HTTP transport error, or a write to a server that
   had exited) is answered once. It used to get a second error for the same id
   when input ended or the remaining requests were failed.
