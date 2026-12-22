@@ -58,6 +58,18 @@
       "allow": false
     },
     {
+      "id": "rm-rf-as-argv-list",
+      "tool": "pods_exec",
+      "args": {
+        "command": [
+          "rm",
+          "-rf",
+          "/data"
+        ]
+      },
+      "allow": false
+    },
+    {
       "id": "netcat-reverse-shell",
       "tool": "shell",
       "args": {

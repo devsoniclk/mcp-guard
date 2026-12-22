@@ -381,7 +381,7 @@ class Guard:
             return Decision(False, f"tool '{tool}' is not in the allowlist")
         if any(fnmatch.fnmatchcase(tool, g) for g in self.p.require_confirm) and not self.confirm:
             return Decision(False, f"tool '{tool}' requires human confirmation")
-        denied = self._deny_rule_hit(_strings(args))
+        denied = self._deny_rule_hit(_strings(args)) or self._deny_rule_hit(_argv_lines(args))
         if denied:
             return Decision(False, f"argument matches deny rule /{denied}/")
         schema = self._schema_for(tool)
@@ -588,6 +588,23 @@ def _prefix_first_text(o: Any, prefix: str) -> bool:
     if isinstance(o, list):
         return any(_prefix_first_text(v, prefix) for v in o)
     return False
+
+
+def _argv_lines(o: Any):
+    """Each list of strings in the arguments, read as one command line.
+
+    Tools that run a program often take its argv as a list, as in
+    {"command": ["rm", "-rf", "/data"]}. Checked one string at a time, "rm"
+    and "-rf" never meet, so a command rule could not match the command.
+    """
+    if isinstance(o, dict):
+        for v in o.values():
+            yield from _argv_lines(v)
+    elif isinstance(o, list):
+        if len(o) > 1 and all(isinstance(v, str) for v in o):
+            yield " ".join(o)
+        for v in o:
+            yield from _argv_lines(v)
 
 
 def _strings(o: Any):

