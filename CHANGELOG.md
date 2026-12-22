@@ -10,6 +10,10 @@ version loads on the next.
   push. Every session used to start with its write tools blocked for
   `ttl_seconds`. The same answer withheld for injection now gets an error
   instead of no reply at all.
+- A stdio server that writes a byte that is not UTF-8 no longer stops the
+  proxy reading it. The line is reported as noise, as other stray output is;
+  before, the reading thread died with a traceback and every later answer was
+  lost. The server's pipes are UTF-8 whatever the locale.
 - The download piped into a shell rule runs in linear time. An argument that
   named `curl` many times with no pipe to a shell, such as 200 KB of it, took
   seconds to check, during which the proxy read nothing else.

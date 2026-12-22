@@ -675,6 +675,30 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(len(noise), 1)
         self.assertIn("starting fake server", noise[0]["noise"])
 
+    def test_a_server_writing_bytes_that_are_not_utf8_is_still_read(self):
+        # One stray byte that is not UTF-8 used to kill the thread reading the
+        # server, so every later answer was lost while the server kept running.
+        server = ("import json, sys\n"
+                  "for line in sys.stdin:\n"
+                  "    m = json.loads(line)\n"
+                  "    sys.stdout.buffer.write(b'\\xff\\xfe binary\\n')\n"
+                  "    sys.stdout.flush()\n"
+                  "    print(json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': {'content': [\n"
+                  "        {'type': 'text', 'text': 'caf\\u00e9'}]}}), flush=True)\n")
+        env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))
+        proc = subprocess.run(
+            [sys.executable, "-m", "mcp_guard.cli", "--", sys.executable, "-c", server],
+            input="".join(json.dumps({"jsonrpc": "2.0", "id": i, "method": "tools/call",
+                                      "params": {"name": "read_file", "arguments": {}}}) + "\n"
+                          for i in (1, 2)),
+            capture_output=True, text=True, timeout=20, env=env)
+        msgs = [json.loads(line) for line in proc.stdout.strip().splitlines()]
+        self.assertEqual([m.get("id") for m in msgs], [1, 2], proc.stdout)
+        self.assertTrue(all("result" in m for m in msgs), proc.stdout)
+        self.assertEqual([m["result"]["content"][0]["text"] for m in msgs], ["caf\u00e9"] * 2)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertIn("not a", proc.stderr)
+
     def test_a_secret_in_a_stray_stdout_line_is_redacted_before_it_is_recorded(self):
         import io as _io
         import tempfile
