@@ -208,7 +208,7 @@ a derived one.
 }
 ```
 
-To stay dependency-free, mcp-guard checks a subset of JSON Schema: `type`, `enum`, `const`, `pattern`, `minLength`, `maxLength`, `minimum`, `maximum`, `required`, `properties`, `additionalProperties`, `items`, `minItems` and `maxItems`. A schema using any other keyword (such as `oneOf` or `format`) is refused at startup rather than half-enforced. `pattern` is matched with Python's `re.search`.
+To stay dependency-free, mcp-guard checks a subset of JSON Schema: `type`, `enum`, `const`, `pattern`, `minLength`, `maxLength`, `minimum`, `maximum`, `required`, `properties`, `additionalProperties`, `items`, `minItems` and `maxItems`. A schema using any other keyword (such as `oneOf` or `format`) is refused at startup rather than half-enforced. `pattern` is matched with Python's `re.search`. A number has to be finite: `NaN` and `Infinity`, which a client can send because Python's `json` reads them, fail `type: number` and any `minimum` or `maximum`.
 
 ### A second opinion on injection (optional)
 

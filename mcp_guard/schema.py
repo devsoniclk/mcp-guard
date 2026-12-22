@@ -7,6 +7,7 @@ loaded, so a rule that would not be enforced is never silently accepted.
 ``pattern`` uses Python's ``re.search``, which matches the JSON Schema
 meaning (unanchored) for ordinary patterns.
 """
+import math
 import re
 from typing import Any, List, Optional
 
@@ -80,6 +81,8 @@ def _type_ok(value: Any, t: str) -> bool:
         return isinstance(value, list)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
+    if not math.isfinite(value):
+        return False           # NaN and Infinity: Python's json reads them, JSON has none
     if t == "integer":
         return isinstance(value, int) or value.is_integer()
     return True  # number
@@ -114,6 +117,9 @@ def validate(value: Any, schema: Any, path: str = "arguments") -> Optional[str]:
         if "maxLength" in schema and len(value) > schema["maxLength"]:
             return f"{path} is longer than {schema['maxLength']} characters"
     if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if ("minimum" in schema or "maximum" in schema) and not math.isfinite(value):
+            # NaN is neither below nor above any bound, so it would pass both.
+            return f"{path} must be a finite number"
         if "minimum" in schema and value < schema["minimum"]:
             return f"{path} is below the minimum {schema['minimum']}"
         if "maximum" in schema and value > schema["maximum"]:
