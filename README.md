@@ -117,7 +117,7 @@ exact snippet and the doc it was checked against:
 
 ```json
 {
-  "allow_tools": ["read_file", "list_directory", "search_*", "git_*"],
+  "allow_tools": ["read_file", "list_directory", "search_*", "git_*", "write_file"],
   "deny_tools": ["git_push", "*delete*"],
   "require_confirm": ["write_file"],
   "redact_secrets": true,
@@ -140,7 +140,7 @@ client  <->  mcp-guard (policy)  <->  MCP server
 |---|---|
 | **Tool allow/deny lists** | Glob patterns (`git_*`, `*delete*`) |
 | **Argument firewall** | Blocks `~/.ssh`, `.env`, `/etc/shadow`, `rm -rf` (in any flag order), `curl ... \| sh`, reverse shells, and your own regexes. Paths are caught with `/` or `\` separators and inside shell commands. It scans nested arguments, and the URI of a `resources/read` (percent-decoded too), which is refused with a JSON-RPC error before the server sees it. |
-| **Human-in-the-loop** | `require_confirm` tools are blocked unless `MCP_GUARD_CONFIRM=1` |
+| **Human-in-the-loop** | `require_confirm` tools are blocked unless `MCP_GUARD_CONFIRM=1`. The allow and deny lists are checked first, so a tool to confirm must also be allowed |
 | **Secret redaction** | Strips AWS, GitHub, OpenAI, Anthropic, Google, GitLab, Hugging Face, npm, SendGrid, DigitalOcean, Slack and Stripe keys (including Stripe webhook secrets), JWTs and private keys (PEM, OpenSSH and PGP, even when cut off before the END line) from tool results, `resources/read` contents and `prompts/get` messages before the model sees them |
 | **Taint tracking** | After a fetch or resource read, write and network tools are blocked (or flagged) until the session is quiet for `ttl_seconds` |
 | **Prompt-injection detection** | Flags or blocks tool, resource, prompt and listing output with injection phrasing, fake `<system>` tags, exfiltration requests and hidden zero-width, bidi and Unicode tag characters |
