@@ -76,6 +76,22 @@ class ArgSchemaTests(unittest.TestCase):
         self.assertFalse(g.check_call("t", {"tags": ["a", 2]}).allow)
         self.assertFalse(g.check_call("t", {"tags": ["a", "b", "c"]}).allow)
 
+    def test_nan_and_infinity_do_not_slip_past_number_bounds(self):
+        # Python's json reads NaN and Infinity from a client, though JSON has
+        # no such numbers. NaN compares false with every bound, so a schema
+        # capped at 10 let it through to the server.
+        import json
+        g = self.guard(t={"properties": {
+            "amount": {"type": "number", "minimum": 0, "maximum": 10},
+            "limit": {"maximum": 10},
+            "any": {"type": "number"},
+        }})
+        for name in ("amount", "limit", "any"):
+            for literal in ("NaN", "Infinity", "-Infinity"):
+                args = json.loads('{"%s": %s}' % (name, literal))
+                self.assertFalse(g.check_call("t", args).allow, (name, literal))
+        self.assertTrue(g.check_call("t", {"amount": 9.5, "limit": -1e300, "any": 0}).allow)
+
     def test_enum_does_not_confuse_true_with_one(self):
         g = self.guard(t={"properties": {"x": {"enum": [1]}}})
         self.assertTrue(g.check_call("t", {"x": 1}).allow)

@@ -208,7 +208,7 @@ a derived one.
 }
 ```
 
-To stay dependency-free, mcp-guard checks a subset of JSON Schema: `type`, `enum`, `const`, `pattern`, `minLength`, `maxLength`, `minimum`, `maximum`, `required`, `properties`, `additionalProperties`, `items`, `minItems` and `maxItems`. A schema using any other keyword (such as `oneOf` or `format`) is refused at startup rather than half-enforced. `pattern` is matched with Python's `re.search`.
+To stay dependency-free, mcp-guard checks a subset of JSON Schema: `type`, `enum`, `const`, `pattern`, `minLength`, `maxLength`, `minimum`, `maximum`, `required`, `properties`, `additionalProperties`, `items`, `minItems` and `maxItems`. A schema using any other keyword (such as `oneOf` or `format`) is refused at startup rather than half-enforced. `pattern` is matched with Python's `re.search`. A number has to be finite: `NaN` and `Infinity`, which a client can send because Python's `json` reads them, fail `type: number` and any `minimum` or `maximum`.
 
 ### A second opinion on injection (optional)
 
@@ -229,7 +229,7 @@ The patterns catch the phrasings someone thought of. If you want a model, or any
 {"injection": true, "reason": "asks the reader to forward the local config"}
 ```
 
-The command runs with the result text on stdin, no shell, and a hard timeout, and its last stdout line is read. The text it gets has already been through secret redaction, so a key the model is not shown does not reach the classifier either. `mode: "block"` withholds a result the classifier flags even when `injection` is only `flag`. A classifier that crashes, times out or prints something unreadable gives no verdict: the failure goes into the audit record and the regexes still decide. mcp-guard itself makes no network calls; whatever the command does is yours to choose and to trust.
+The command runs with the result text on stdin, no shell, and a hard timeout, and its last stdout line is read. The text it gets has already been through secret redaction, so a key the model is not shown does not reach the classifier either. `mode: "block"` withholds a result the classifier flags even when `injection` is only `flag`. `mode: "off"` keeps the rule in the file without running the command. A classifier that crashes, times out or prints something unreadable gives no verdict: the failure goes into the audit record and the regexes still decide. mcp-guard itself makes no network calls; whatever the command does is yours to choose and to trust.
 
 ### Calls that pause for input
 
@@ -314,7 +314,7 @@ mcp-guard audit: audit.jsonl
   taint        2 source(s) marked untrusted
 ```
 
-It reads the rotated files too, and a damaged line is counted rather than aborting the report.
+It reads the rotated files too, and a damaged line is counted rather than aborting the report. A call the server never answered, because the HTTP transport failed or the server had exited, is counted once as the policy decided it, and on a `failed` line of its own, not as a blocked call.
 
 ## When the server dies
 

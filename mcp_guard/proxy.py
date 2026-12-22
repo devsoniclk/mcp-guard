@@ -294,7 +294,11 @@ class Proxy:
 
     def _filter_one(self, msg: Any, server_in: Optional[IO] = None) -> Any:
         if not isinstance(msg, dict):
-            return msg
+            # A JSON-RPC message is an object. A bare string or number, or a
+            # list inside a batch, is not one, and passing it on unscanned
+            # handed the client whatever it held, a key in the clear included.
+            self.audit(dir="server", withheld=True, reason="not a JSON-RPC message object")
+            return None
         mid = msg.get("id")
         # A message with a method is a server-initiated request, not an answer,
         # even when its id happens to match a request we are still waiting on.
@@ -476,7 +480,9 @@ class Proxy:
         like any answer, so it is redacted before it is recorded or sent.
         """
         why, _ = self.guard.redact(str(exc))
-        self.audit(dir="call", allowed=False, reason=why)
+        # The policy allowed this call and recorded it so; what failed is the
+        # transport, which the summary must not count as a second, blocked call.
+        self.audit(dir="call", failed=True, reason=why)
         if mid is not None:
             # This error is the request's one answer, so it is no longer
             # pending: _fail_pending must not answer it a second time.
@@ -545,6 +551,9 @@ class Proxy:
                         if answer is not None:
                             self._emit(sys.stdout, answer)
                         continue
+                    if not isinstance(message, (dict, list)):
+                        self._stdio_noise(line)      # valid JSON, but not a message
+                        continue
                     self.handle_server(message, sys.stdout)
             finally:
                 self._fail_pending(sys.stdout, "the server closed its output before answering")
@@ -566,7 +575,7 @@ class Proxy:
             except (BrokenPipeError, ValueError):
                 # The server is gone. Answer the request that could not be sent,
                 # answer anything else still waiting, and stop reading.
-                self.audit(dir="call", allowed=False, reason="server exited")
+                self.audit(dir="call", failed=True, reason="server exited")
                 mid = msg.get("id") if isinstance(msg, dict) else None
                 if mid is not None:
                     with self._lock:

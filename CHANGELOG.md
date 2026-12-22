@@ -5,6 +5,23 @@ version loads on the next.
 
 ## Unreleased
 
+- `--audit-summary` no longer counts a call that the transport failed, or that
+  could not reach a server that had exited, as a blocked call on top of the
+  allowed call it already was. Such calls get a `failed` line of their own.
+- Over Streamable HTTP, a `notifications/cancelled` whose `requestId` is not a
+  string or a number is ignored. A list there raised out of the client loop
+  and stopped the proxy, and `true` cancelled request 1.
+- Server output that is valid JSON but not a message object, such as a bare
+  string or number on stdout or a string inside a batch, is no longer passed
+  to the client. It skipped redaction and the injection scan; over stdio it is
+  now reported as noise like any other stray line.
+- `"classifier": {"mode": "off"}` turns the classifier off. The policy check
+  accepted it, but the command still ran on every result and a yes from it
+  still flagged the result. `--check-policy` reports it as off.
+- An argument schema refuses `NaN` and `Infinity`. Python's `json` reads them
+  from a client although JSON has no such numbers, and `NaN` compares false
+  with every bound, so `{"type": "number", "maximum": 10}` let it through to
+  the server.
 - A message nested too deeply to check no longer stops the proxy. Such a
   request is refused and an answer is withheld, each with an error for its id,
   instead of a RecursionError that killed the stdio main loop, the thread

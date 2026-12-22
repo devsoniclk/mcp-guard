@@ -188,6 +188,24 @@ class SummaryCountsWhatTheProxyWrites(unittest.TestCase):
         self.assertIn("1 allowed, 0 blocked", format_summary(summary))
 
 
+    def test_a_call_the_transport_failed_is_not_also_a_blocked_call(self):
+        # The guard allowed it and recorded so. The transport failing after
+        # that used to add a second event the summary read as a refusal.
+        path = os.path.join(_dir(), "audit.jsonl")
+        proxy = Proxy(Guard(Policy()), [], path)
+        to_server, to_client = io.StringIO(), io.StringIO()
+        proxy.handle_client({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                             "params": {"name": "fetch", "arguments": {}}}, to_server, to_client)
+        proxy._transport_failed(to_client, 1, RuntimeError("cannot reach http://example.test/mcp"))
+        summary = summarize(path)
+        self.assertEqual(summary["by_dir"]["call_allowed"], 1)
+        self.assertEqual(summary["by_dir"].get("call_blocked", 0), 0)
+        self.assertEqual(summary["blocked_reasons"], [])
+        text = format_summary(summary)
+        self.assertIn("1 allowed, 0 blocked", text)
+        self.assertIn("failed       1 request(s) the server never answered", text)
+
+
 class SummaryReadabilityTests(unittest.TestCase):
     def test_a_long_reason_is_marked_as_cut(self):
         from mcp_guard.audit import _short_reason

@@ -314,6 +314,37 @@ class GuardTests(unittest.TestCase):
         msg = json.loads(to_client.getvalue())
         self.assertIn("[REDACTED:aws_access_key]", msg[0]["result"]["content"][0]["text"])
 
+    def test_server_output_that_is_not_a_message_object_is_not_forwarded(self):
+        # A bare JSON string, number or list is valid JSON but not a JSON-RPC
+        # message, and it used to reach the client unscanned and unredacted.
+        proxy, to_server, to_client = self._proxy()
+        key = "ghp_" + "d" * 36
+        proxy.handle_server(f"token {key}", to_client)
+        proxy.handle_server(2, to_client)
+        proxy.handle_server([f"token {key}", ["nested"]], to_client)
+        self.assertEqual(to_client.getvalue(), "")
+
+    def test_a_stdio_server_writing_a_bare_json_value_is_reported_as_noise(self):
+        key = "ghp_" + "f" * 36
+        server = ("import json, sys\n"
+                  "print('2', flush=True)\n"
+                  f"print(json.dumps('token {key}'), flush=True)\n"
+                  "for line in sys.stdin:\n"
+                  "    m = json.loads(line)\n"
+                  "    print(json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': {'content': [\n"
+                  "        {'type': 'text', 'text': 'ok'}]}}), flush=True)\n")
+        env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))
+        proc = subprocess.run(
+            [sys.executable, "-m", "mcp_guard.cli", "--", sys.executable, "-c", server],
+            input=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                              "params": {"name": "read_file", "arguments": {}}}) + "\n",
+            capture_output=True, text=True, timeout=20, env=env)
+        lines = proc.stdout.strip().splitlines()
+        self.assertEqual(len(lines), 1, proc.stdout)
+        self.assertEqual(json.loads(lines[0])["id"], 1)
+        self.assertNotIn(key, proc.stdout + proc.stderr)
+        self.assertEqual(proc.stderr.count("which is not a JSON-RPC message"), 2, proc.stderr)
+
     def test_server_sampling_requests_are_scanned(self):
         proxy, to_server, to_client = self._proxy(injection="flag")
         proxy.handle_server({"jsonrpc": "2.0", "id": "s1", "method": "sampling/createMessage",
