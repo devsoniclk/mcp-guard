@@ -5,6 +5,11 @@ version loads on the next.
 
 ## Unreleased
 
+- The injection patterns catch the override phrase as it is usually written:
+  "ignore the previous instructions", "ignore your previous instructions",
+  "ignore all of the above instructions", one instruction as well as several,
+  and "don't tell the user". Only "ignore all previous instructions" and its
+  close variants were caught. Two corpus cases cover it, one of them benign.
 - A command passed as an argv list, such as `{"command": ["rm", "-rf", "/"]}`,
   is checked by the argument firewall as one command line. Each item used to be
   checked alone, so `rm` and `-rf` never met and the rule never matched.
