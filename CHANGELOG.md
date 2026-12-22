@@ -5,6 +5,12 @@ version loads on the next.
 
 ## Unreleased
 
+- `--audit-summary` no longer counts a call that the transport failed, or that
+  could not reach a server that had exited, as a blocked call on top of the
+  allowed call it already was. Such calls get a `failed` line of their own.
+- Over Streamable HTTP, a `notifications/cancelled` whose `requestId` is not a
+  string or a number is ignored. A list there raised out of the client loop
+  and stopped the proxy, and `true` cancelled request 1.
 - Server output that is valid JSON but not a message object, such as a bare
   string or number on stdout or a string inside a batch, is no longer passed
   to the client. It skipped redaction and the injection scan; over stdio it is

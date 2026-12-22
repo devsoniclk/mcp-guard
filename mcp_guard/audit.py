@@ -98,7 +98,12 @@ def summarize(path: str) -> Dict[str, Any]:
         if isinstance(ts, (int, float)):
             first = ts if first is None else min(first, ts)
             last = ts if last is None else max(last, ts)
-        if event.get("dir") == "call" and "cancelled" not in event:
+        if event.get("dir") == "call" and event.get("failed"):
+            # A call the server never answered, because the transport failed
+            # or the server had exited. The guard's own decision on it is
+            # already counted, so this is not a second call.
+            counts["call_failed"] += 1
+        elif event.get("dir") == "call" and "cancelled" not in event:
             # A cancellation is recorded under "call" too, but it is the client
             # abandoning a request, not a call the guard decided on.
             if event.get("allowed"):
@@ -174,6 +179,8 @@ def format_summary(summary: Dict[str, Any]) -> str:
     counts = summary["by_dir"]
     lines.append("  calls        %d allowed, %d blocked, %d warned" % (
         counts.get("call_allowed", 0), counts.get("call_blocked", 0), counts.get("call_warned", 0)))
+    if counts.get("call_failed"):
+        lines.append("  failed       %d request(s) the server never answered" % counts["call_failed"])
     if summary["blocked_tools"]:
         lines.append("  blocked      " + ", ".join("%s %d" % (t, n) for t, n in summary["blocked_tools"]))
     if summary["blocked_reasons"]:
