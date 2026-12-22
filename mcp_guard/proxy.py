@@ -111,6 +111,17 @@ def _input_request_methods(result: dict) -> List[str]:
     return methods
 
 
+class ServerStartError(OSError):
+    """The server command could not be started at all.
+
+    An OSError still, so code that caught one from Proxy.run keeps working.
+    """
+
+    def __init__(self, command: str, exc: OSError):
+        super().__init__(f"cannot start {command!r}: {exc.strerror or exc}")
+        self.command = command
+
+
 class Proxy:
     def __init__(self, guard: Guard, cmd: List[str], audit: Optional[str] = None,
                  audit_max_bytes: int = DEFAULT_MAX_BYTES, audit_keep: int = DEFAULT_KEEP):
@@ -551,8 +562,14 @@ class Proxy:
         # The stdio binding is UTF-8, whatever the locale says. A byte that is
         # not UTF-8 becomes U+FFFD and its line is reported as noise; decoding
         # strictly raised in the reader thread and lost every later answer.
-        srv = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                               encoding="utf-8", errors="replace", bufsize=1)
+        try:
+            srv = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   encoding="utf-8", errors="replace", bufsize=1)
+        except OSError as exc:
+            # Only this is a failure to start. Any other OSError later in the
+            # session (the audit file, a pipe) is not, and must not be told as
+            # one.
+            raise ServerStartError(self.cmd[0] if self.cmd else "", exc) from None
         self._server_in = srv.stdin
 
         def pump_server():

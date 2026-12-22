@@ -1,7 +1,13 @@
 """The demo is the first thing a stranger runs, so it is tested like a feature."""
+import json
+import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
+
+HERE = os.path.dirname(__file__)
 
 
 class DemoTests(unittest.TestCase):
@@ -35,6 +41,23 @@ class StartFailureTests(unittest.TestCase):
         self.assertIn("on PATH", out.stderr)
         self.assertNotIn("Traceback", out.stderr)
 
+    def test_an_audit_log_that_cannot_be_written_is_named_not_blamed_on_the_server(self):
+        # The first audit write raised FileNotFoundError, which the start
+        # handler caught and reported as "cannot start" the server, which
+        # had in fact started.
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        missing = os.path.join(tmp, "no-such-dir", "audit.jsonl")
+        call = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                           "params": {"name": "read_file", "arguments": {"echo": "hi"}}})
+        out = subprocess.run([sys.executable, "-m", "mcp_guard.cli", "--audit", missing, "--",
+                              sys.executable, os.path.join(HERE, "fake_server.py")],
+                             input=call + "\n", capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn("cannot write the audit log", out.stderr)
+        self.assertIn(missing, out.stderr)
+        self.assertNotIn("cannot start", out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
 
 if __name__ == "__main__":
     unittest.main()

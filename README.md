@@ -297,7 +297,7 @@ A message nested so deeply that Python's recursion limit stops the check, hundre
 
 ## The audit log
 
-`--audit audit.jsonl` records every decision as one JSON line: what was asked, whether it was allowed, why not, what was redacted, what looked like injection, and what was marked untrusted. The file rotates by size so a long-running session cannot fill a disk: `--audit-max-bytes` sets the limit (5 MB by default, `0` never rotates) and `--audit-keep` how many rotated files to keep (3).
+`--audit audit.jsonl` records every decision as one JSON line: what was asked, whether it was allowed, why not, what was redacted, what looked like injection, and what was marked untrusted. The file rotates by size so a long-running session cannot fill a disk: `--audit-max-bytes` sets the limit (5 MB by default, `0` never rotates) and `--audit-keep` how many rotated files to keep (3). A path that cannot be written stops startup with its name, before the server is started.
 
 ```bash
 mcp-guard --audit-summary audit.jsonl
