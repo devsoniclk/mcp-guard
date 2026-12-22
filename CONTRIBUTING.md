@@ -16,7 +16,7 @@ cd mcp-guard
 pip install -e .
 mcp-guard demo                   # sanity check: five decisions, exits 1 if one is wrong
 python -m unittest discover -s tests
-python -m mcp_guard.corpus       # 24 messages, each with the decision it should get
+python -m mcp_guard.corpus       # 25 messages, each with the decision it should get
 ```
 
 ## Where to start
