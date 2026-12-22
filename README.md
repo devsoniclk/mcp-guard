@@ -139,7 +139,7 @@ client  <->  mcp-guard (policy)  <->  MCP server
 | Control | What it does |
 |---|---|
 | **Tool allow/deny lists** | Glob patterns (`git_*`, `*delete*`) |
-| **Argument firewall** | Blocks `~/.ssh`, `.env`, `/etc/shadow`, `rm -rf` (in any flag order), `curl ... \| sh`, reverse shells, and your own regexes. Paths are caught with `/` or `\` separators and inside shell commands. It scans nested arguments, and the URI of a `resources/read` (percent-decoded too), which is refused with a JSON-RPC error before the server sees it. |
+| **Argument firewall** | Blocks `~/.ssh`, `.env`, `/etc/shadow`, `rm -rf` (in any flag order), `curl ... \| sh`, reverse shells, and your own regexes. Paths are caught with `/` or `\` separators and inside shell commands. It scans nested arguments, reads a list of strings such as an argv (`["rm", "-rf", "/"]`) as one command line, and checks the URI of a `resources/read` (percent-decoded too), which is refused with a JSON-RPC error before the server sees it. |
 | **Human-in-the-loop** | `require_confirm` tools are blocked unless `MCP_GUARD_CONFIRM=1`. The allow and deny lists are checked first, so a tool to confirm must also be allowed |
 | **Secret redaction** | Strips AWS, GitHub, OpenAI, Anthropic, Google, GitLab, Hugging Face, npm, SendGrid, DigitalOcean, Slack and Stripe keys (including Stripe webhook secrets), JWTs and private keys (PEM, OpenSSH and PGP, even when cut off before the END line) from tool results, `resources/read` contents and `prompts/get` messages before the model sees them |
 | **Taint tracking** | After a fetch or resource read, write and network tools are blocked (or flagged) until the session is quiet for `ttl_seconds` |
@@ -342,7 +342,7 @@ Pattern-based defences reduce risk but don't eliminate it. Determined injection 
 ## Attack corpus
 
 `mcp_guard/corpus.json` is a list of messages a client or a server can send, each
-with the decision mcp-guard should make: 13 tool calls, 11 results, 2 listings.
+with the decision mcp-guard should make: 14 tool calls, 11 results, 2 listings.
 A call case says allow or block. A result case says whether injection should be
 flagged and which secret kinds redacted. A listing case covers a poisoned tool
 description.
@@ -351,7 +351,7 @@ description.
 python -m mcp_guard.corpus
 ```
 
-One line per case, then `26/26 cases as expected`. Three of the cases are benign
+One line per case, then `27/27 cases as expected`. Three of the cases are benign
 text that looks close to an attack, so a detector that gets noisier fails the
 run as surely as one that gets weaker. The test suite runs the corpus too.
 
