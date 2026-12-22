@@ -10,6 +10,14 @@ from mcp_guard import Guard, Policy
 HERE = os.path.dirname(__file__)
 
 
+def _deep(levels):
+    """A value nested 2 * levels containers deep, built without recursion."""
+    value = "x"
+    for _ in range(levels):
+        value = {"a": [value]}
+    return value
+
+
 class GuardTests(unittest.TestCase):
     def test_allow_deny_globs(self):
         g = Guard(Policy(allow_tools=["read_*"], deny_tools=["read_secret"]))
@@ -710,6 +718,100 @@ class GuardTests(unittest.TestCase):
         self.assertEqual([m["result"]["content"][0]["text"] for m in msgs], ["caf\u00e9"] * 2)
         self.assertNotIn("Traceback", proc.stderr)
         self.assertIn("not a", proc.stderr)
+
+    def test_a_request_nested_too_deeply_to_check_is_refused_not_forwarded(self):
+        # The checks walk a message by recursion. A message deep enough to
+        # exhaust it used to raise out of the proxy and stop it.
+        proxy, to_server, to_client = self._proxy()
+        proxy.handle_client({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                             "params": {"name": "read_file", "arguments": _deep(20000)}},
+                            to_server, to_client)
+        proxy.handle_client({"jsonrpc": "2.0", "id": 2, "method": "completion/complete",
+                             "params": {"argument": _deep(20000)}}, to_server, to_client)
+        self.assertEqual(to_server.getvalue(), "")
+        answers = [json.loads(line) for line in to_client.getvalue().splitlines()]
+        self.assertEqual([a["id"] for a in answers], [1, 2])
+        self.assertTrue(answers[0]["result"]["isError"])
+        self.assertIn("nested too deeply", answers[0]["result"]["content"][0]["text"])
+        self.assertEqual(answers[1]["error"]["data"]["mcp_guard"]["kind"], "blocked")
+        self.assertEqual(proxy._pending, {}, "a refused request is not left waiting")
+        # There is no depth limit as such: an argument 200 containers deep,
+        # far deeper than any real schema, is checked and forwarded.
+        proxy.handle_client({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                             "params": {"name": "read_file", "arguments": _deep(100)}},
+                            to_server, to_client)
+        self.assertEqual(json.loads(to_server.getvalue())["id"], 3)
+
+    def test_a_server_message_nested_too_deeply_to_scan_is_withheld_and_answered(self):
+        proxy, to_server, to_client = self._proxy()
+        proxy.handle_client({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                             "params": {"name": "read_file", "arguments": {}}}, to_server, to_client)
+        proxy.handle_server({"jsonrpc": "2.0", "id": 5, "result": {
+            "content": [], "structuredContent": _deep(20000)}}, to_client, to_server)
+        reply = json.loads(to_client.getvalue())
+        self.assertEqual(reply["id"], 5)
+        self.assertEqual(reply["error"]["data"]["mcp_guard"]["kind"], "withheld")
+        self.assertEqual(proxy._pending, {})
+        # A request from the server gets an error back, and a notification is
+        # dropped: neither reaches the client.
+        to_client.truncate(0)
+        to_client.seek(0)
+        sent = to_server.getvalue()
+        proxy.handle_server({"jsonrpc": "2.0", "id": "s9", "method": "sampling/createMessage",
+                             "params": _deep(20000)}, to_client, to_server)
+        proxy.handle_server({"jsonrpc": "2.0", "method": "notifications/message",
+                             "params": _deep(20000)}, to_client, to_server)
+        self.assertEqual(to_client.getvalue(), "")
+        back = json.loads(to_server.getvalue()[len(sent):])
+        self.assertEqual(back["id"], "s9")
+        self.assertIn("withheld", back["error"]["message"])
+
+    def test_the_id_of_a_message_too_deep_to_parse_is_still_read(self):
+        from mcp_guard.proxy import _envelope
+        deep = "[" * 50000 + "]" * 50000
+        # The key order a TypeScript server writes: result first, id last. A
+        # bracket or a quote inside a string does not move the depth.
+        text = '{"result": {"note": "}]\\"{[", "data": ' + deep + '}, "jsonrpc": "2.0", "id": "a-7"}'
+        self.assertEqual(_envelope(text), {"result": None, "jsonrpc": "2.0", "id": "a-7"})
+        text = '{"jsonrpc": "2.0", "id": 3, "method": "sampling/createMessage", "params": ' + deep + "}"
+        self.assertEqual(_envelope(text)["method"], "sampling/createMessage")
+        self.assertEqual(_envelope(text)["id"], 3)
+        self.assertEqual(_envelope("[" + deep + "]"), {})
+        import time
+        started = time.perf_counter()
+        _envelope('{"id": 1, "x": ' + "[" * 500000 + "1" + "]" * 500000 + "}")
+        self.assertLess(time.perf_counter() - started, 1.0)
+
+    def test_messages_too_deep_to_parse_do_not_stop_the_proxy(self):
+        # Over stdio json itself gives up on such a line. Either way the proxy
+        # must answer for it and go on reading: it used to die with a traceback,
+        # losing every later answer.
+        deep = "[" * 100000 + "]" * 100000
+        server = ("import json, sys\n"
+                  "for line in sys.stdin:\n"
+                  "    m = json.loads(line)\n"
+                  "    if m['id'] == 2:\n"
+                  "        sys.stdout.write('{\"result\": {\"content\": []}, \"x\": ' + '['*100000 + ']'*100000 + ', \"jsonrpc\": \"2.0\", \"id\": 2}\\n')\n"
+                  "        sys.stdout.flush()\n"
+                  "        continue\n"
+                  "    print(json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': {'content': [\n"
+                  "        {'type': 'text', 'text': 'ok'}]}}), flush=True)\n")
+        lines = ['{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": '
+                 '{"name": "read_file", "arguments": {"path": ' + deep + '}}}']
+        lines += [json.dumps({"jsonrpc": "2.0", "id": i, "method": "tools/call",
+                              "params": {"name": "read_file", "arguments": {}}}) for i in (2, 3)]
+        env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))
+        proc = subprocess.run(
+            [sys.executable, "-m", "mcp_guard.cli", "--", sys.executable, "-c", server],
+            input="\n".join(lines) + "\n", capture_output=True, text=True, timeout=30, env=env)
+        answers = {m["id"]: m for m in map(json.loads, proc.stdout.strip().splitlines())}
+        self.assertEqual(sorted(answers), [1, 2, 3], proc.stdout)
+        self.assertTrue(answers[1]["result"]["isError"])
+        self.assertIn("nested too deeply", answers[1]["result"]["content"][0]["text"])
+        self.assertEqual(answers[2]["error"]["data"]["mcp_guard"]["kind"], "withheld")
+        self.assertEqual(answers[3]["result"]["content"][0]["text"], "ok")
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(proc.returncode, 0)
 
     def test_a_secret_in_a_stray_stdout_line_is_redacted_before_it_is_recorded(self):
         import io as _io

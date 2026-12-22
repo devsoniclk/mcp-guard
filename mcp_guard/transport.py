@@ -344,6 +344,14 @@ class HttpTransport:
     def _deliver_payload(self, text: str, stream: bool = True) -> None:
         try:
             message = json.loads(text)
+        except RecursionError:
+            # Too deeply nested for json to read, so it cannot be checked. A
+            # frame on a stream is skipped, and a request whose answer it was
+            # is failed when the stream ends; a body is the answer, so say so.
+            if stream:
+                return
+            raise TransportError(f"the server answered {self.url} with a message "
+                                 "nested too deeply to read") from None
         except json.JSONDecodeError:
             if stream:
                 # Not every event on the stream is a JSON-RPC message; skip the
@@ -363,7 +371,10 @@ class HttpTransport:
             mid = message.get("id")
             method = self._pending_methods.pop(mid, None) if "id" in message else None
             if method == "tools/list" and "result" in message:
-                self.note_tool_listing(message["result"])
+                try:
+                    self.note_tool_listing(message["result"])
+                except RecursionError:
+                    pass                   # the proxy withholds a listing this deep
         if self.on_message is not None:
             self.on_message(message)
 

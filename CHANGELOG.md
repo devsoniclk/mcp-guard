@@ -5,6 +5,10 @@ version loads on the next.
 
 ## Unreleased
 
+- A message nested too deeply to check no longer stops the proxy. Such a
+  request is refused and an answer is withheld, each with an error for its id,
+  instead of a RecursionError that killed the stdio main loop, the thread
+  reading the server or an HTTP worker, leaving calls unanswered.
 - With a taint rule on, the answer to `initialize`, `ping` or any request other
   than a tool call, read or listing no longer taints the session as a server
   push. Every session used to start with its write tools blocked for
