@@ -5,6 +5,11 @@ version loads on the next.
 
 ## Unreleased
 
+- With a taint rule on, the answer to `initialize`, `ping` or any request other
+  than a tool call, read or listing no longer taints the session as a server
+  push. Every session used to start with its write tools blocked for
+  `ttl_seconds`. The same answer withheld for injection now gets an error
+  instead of no reply at all.
 - A secret that arrives as a JSON key rather than a value is redacted too. A
   server that keyed a map by the token itself (`{"<token>": "quota exceeded"}`)
   used to hand the model the token intact. Two corpus cases cover it.
