@@ -397,8 +397,11 @@ class Proxy:
         return 0
 
     def run(self) -> int:
+        # The stdio binding is UTF-8, whatever the locale says. A byte that is
+        # not UTF-8 becomes U+FFFD and its line is reported as noise; decoding
+        # strictly raised in the reader thread and lost every later answer.
         srv = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                               text=True, bufsize=1)
+                               encoding="utf-8", errors="replace", bufsize=1)
         self._server_in = srv.stdin
 
         def pump_server():
