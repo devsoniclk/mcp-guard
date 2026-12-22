@@ -1,3 +1,4 @@
+import functools
 import io
 import json
 import os
@@ -16,6 +17,35 @@ def _deep(levels):
     for _ in range(levels):
         value = {"a": [value]}
     return value
+
+
+@functools.lru_cache(maxsize=None)
+def too_deep_for_json():
+    """A nesting depth json can neither read nor write on this interpreter.
+
+    Up to Python 3.13 json gives up at a fixed count. Since 3.14 it is bounded
+    by the C stack instead, so the depth depends on the build and the stack
+    size: a fixed depth that is too deep on one runner parses on another, and
+    a test of the too-deep path would quietly test something else. So probe:
+    double the depth until both directions fail, then leave a wide margin for
+    another thread or process of the same interpreter.
+    """
+    levels = 1024
+    while levels <= 1 << 21:
+        value = 1
+        for _ in range(levels):
+            value = [value]
+        try:
+            json.dumps(value)
+        except RecursionError:
+            try:
+                json.loads("[" * levels + "]" * levels)
+            except RecursionError:
+                return max(100000, 4 * levels)
+        levels *= 2
+    raise RuntimeError("json read and wrote %d levels: with an unbounded stack (ulimit -s "
+                       "unlimited) nothing is too deep for it, so run the tests with a "
+                       "finite one" % (levels // 2))
 
 
 class GuardTests(unittest.TestCase):
@@ -722,12 +752,16 @@ class GuardTests(unittest.TestCase):
     def test_a_request_nested_too_deeply_to_check_is_refused_not_forwarded(self):
         # The checks walk a message by recursion. A message deep enough to
         # exhaust it used to raise out of the proxy and stop it.
+        # The second is not scanned, so it is refused only because json cannot
+        # write it out: deep enough for that on this interpreter, whatever its
+        # stack allows.
         proxy, to_server, to_client = self._proxy()
+        deep = _deep(too_deep_for_json() // 2)
         proxy.handle_client({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                             "params": {"name": "read_file", "arguments": _deep(20000)}},
+                             "params": {"name": "read_file", "arguments": deep}},
                             to_server, to_client)
         proxy.handle_client({"jsonrpc": "2.0", "id": 2, "method": "completion/complete",
-                             "params": {"argument": _deep(20000)}}, to_server, to_client)
+                             "params": {"argument": deep}}, to_server, to_client)
         self.assertEqual(to_server.getvalue(), "")
         answers = [json.loads(line) for line in to_client.getvalue().splitlines()]
         self.assertEqual([a["id"] for a in answers], [1, 2])
@@ -766,6 +800,20 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(back["id"], "s9")
         self.assertIn("withheld", back["error"]["message"])
 
+    def test_a_server_answer_too_deep_to_write_out_is_still_answered(self):
+        # Since Python 3.14 json can read a line deeper than it can write back
+        # out. An answer that passed the checks but cannot be written raised
+        # out of the reader thread, losing that answer and every later one.
+        proxy, to_server, to_client = self._proxy()
+        proxy.handle_client({"jsonrpc": "2.0", "id": 6, "method": "tools/call",
+                             "params": {"name": "read_file", "arguments": {}}}, to_server, to_client)
+        proxy.handle_server({"jsonrpc": "2.0", "id": 6, "result": {"content": []},
+                             "x": _deep(too_deep_for_json() // 2)}, to_client, to_server)
+        reply = json.loads(to_client.getvalue())
+        self.assertEqual(reply["id"], 6)
+        self.assertEqual(reply["error"]["data"]["mcp_guard"]["kind"], "withheld")
+        self.assertEqual(proxy._pending, {})
+
     def test_the_id_of_a_message_too_deep_to_parse_is_still_read(self):
         from mcp_guard.proxy import _envelope
         deep = "[" * 50000 + "]" * 50000
@@ -786,16 +834,17 @@ class GuardTests(unittest.TestCase):
         # Over stdio json itself gives up on such a line. Either way the proxy
         # must answer for it and go on reading: it used to die with a traceback,
         # losing every later answer.
-        deep = "[" * 100000 + "]" * 100000
+        levels = too_deep_for_json()
+        deep = "[" * levels + "]" * levels
         server = ("import json, sys\n"
                   "for line in sys.stdin:\n"
                   "    m = json.loads(line)\n"
                   "    if m['id'] == 2:\n"
-                  "        sys.stdout.write('{\"result\": {\"content\": []}, \"x\": ' + '['*100000 + ']'*100000 + ', \"jsonrpc\": \"2.0\", \"id\": 2}\\n')\n"
+                  "        sys.stdout.write('{\"result\": {\"content\": []}, \"x\": ' + '['*%d + ']'*%d + ', \"jsonrpc\": \"2.0\", \"id\": 2}\\n')\n"
                   "        sys.stdout.flush()\n"
                   "        continue\n"
                   "    print(json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': {'content': [\n"
-                  "        {'type': 'text', 'text': 'ok'}]}}), flush=True)\n")
+                  "        {'type': 'text', 'text': 'ok'}]}}), flush=True)\n") % (levels, levels)
         lines = ['{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": '
                  '{"name": "read_file", "arguments": {"path": ' + deep + '}}}']
         lines += [json.dumps({"jsonrpc": "2.0", "id": i, "method": "tools/call",

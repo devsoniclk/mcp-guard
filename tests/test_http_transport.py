@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from mcp_guard import Guard, Policy
 from mcp_guard.proxy import Proxy
 from mcp_guard.transport import HttpTransport, TransportError
+from test_guard import too_deep_for_json
 
 HERE = os.path.dirname(__file__)
 
@@ -121,8 +122,9 @@ class FakeServer:
                     return
                 if fake.mode in ("deep", "deep_sse") and "id" in msg:
                     # An answer nested far deeper than json can parse.
+                    levels = too_deep_for_json()
                     payload = ('{"jsonrpc": "2.0", "id": %s, "result": {"content": [], "x": %s}}'
-                               % (json.dumps(msg["id"]), "[" * 100000 + "]" * 100000))
+                               % (json.dumps(msg["id"]), "[" * levels + "]" * levels))
                     sse = fake.mode == "deep_sse"
                     body = (("data: " + payload + "\n\n") if sse else payload).encode()
                     self.send_response(200)

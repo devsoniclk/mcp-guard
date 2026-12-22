@@ -422,7 +422,18 @@ class Proxy:
             msg = self._filter_response(msg, server_in)
             if msg is None:
                 return
-        self._emit(client_out, msg)
+        try:
+            self._emit(client_out, msg)
+        except RecursionError:
+            # Since Python 3.14 json is bounded by the C stack, not a count, so
+            # a message it could read can still be too deep for it to write
+            # out. Withhold it and answer for it, instead of losing the reader.
+            for one in (msg if isinstance(msg, list) else [msg]):
+                if not isinstance(one, dict):
+                    continue
+                answer = self._withhold_too_deep(one, server_in)
+                if answer is not None:
+                    self._emit(client_out, answer)
 
     def _stdio_noise(self, line: str) -> None:
         """Report a server that writes something other than an MCP message.
