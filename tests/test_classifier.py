@@ -125,6 +125,36 @@ class ClassifierInGuardTests(unittest.TestCase):
         _, rep = guard.filter_result({"content": [{"type": "text", "text": "a page"}]})
         self.assertIsNone(rep["classifier"])
 
+    def test_mode_off_runs_no_classifier(self):
+        # "off" passes the policy check, and used to change nothing: the
+        # command still ran on every result and its yes still flagged it.
+        calls = []
+
+        def says_yes(text):
+            calls.append(text)
+            return {"injection": True, "reason": "paraphrase"}
+
+        policy = Policy(classifier={"command": [sys.executable, script(SAYS_YES)], "mode": "off"})
+        for guard in (Guard(policy), Guard(policy, classifier=says_yes)):
+            self.assertIsNone(guard.classifier)
+            out, rep = guard.filter_result({"content": [{"type": "text", "text": "a page"}]})
+            self.assertEqual(rep["injection"], [])
+            self.assertIsNone(rep["classifier"])
+            self.assertEqual(out["content"][0]["text"], "a page")
+        self.assertEqual(calls, [])
+        # And the policy check says what will happen, not what is configured.
+        import contextlib
+        import io
+        from mcp_guard.cli import main
+        path = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8")
+        with path:
+            json.dump({"classifier": policy.classifier}, path)
+        self.addCleanup(os.unlink, path.name)
+        report = io.StringIO()
+        with contextlib.redirect_stdout(report):
+            main(["--check-policy", "--policy", path.name])
+        self.assertIn("classifier:    off", report.getvalue())
+
     def test_a_bad_classifier_rule_names_the_key(self):
         for bad, words in [
             ({"command": []}, "command"),

@@ -283,7 +283,11 @@ class Guard:
         self.p = policy
         self.confirm = confirm
         policy.check()
-        if classifier is None and policy.classifier is not None:
+        if policy.classifier is not None and policy.classifier.get("mode", "flag") == "off":
+            # The policy check accepts "off", so it has to mean off: the rule
+            # stays in the file but no command runs and nothing is flagged.
+            classifier = None
+        elif classifier is None and policy.classifier is not None:
             classifier = CommandClassifier(
                 policy.classifier["command"],
                 policy.classifier.get("timeout_ms", 2000),
