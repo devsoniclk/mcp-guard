@@ -4,7 +4,7 @@ Thanks for helping. This project aims to stay small, readable and dependency-fre
 
 ## Ground rules
 
-- Python 3.9+, standard library only. New runtime dependencies will not be accepted.
+- Python 3.10+, standard library only. New runtime dependencies will not be accepted.
 - Security tools must be honest. If a defence is pattern-based, say so in the docs.
 - Keep changes focused. One pull request, one idea.
 
