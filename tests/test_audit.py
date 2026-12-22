@@ -131,10 +131,6 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("no audit log", proc.stderr)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SummaryReadabilityTests(unittest.TestCase):
     def test_a_long_reason_is_marked_as_cut(self):
         from mcp_guard.audit import _short_reason
@@ -149,3 +145,7 @@ class SummaryReadabilityTests(unittest.TestCase):
                        "reason": "rule %d" % i, "ts": 1.0} for i in range(5)])
         text = format_summary(summarize(path))
         self.assertIn("+2 more reason(s)", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
