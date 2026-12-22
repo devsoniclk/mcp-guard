@@ -111,7 +111,9 @@ def summarize(path: str) -> Dict[str, Any]:
                     blocked_reasons[str(event["reason"])] += 1
             if event.get("warning"):
                 counts["call_warned"] += 1
-        if event.get("dir") == "result":
+        # A server push is scanned as a result is, so what the scan found
+        # there counts the same way.
+        if event.get("dir") in ("result", "server"):
             for kind in event.get("redacted") or []:
                 redacted[str(kind)] += 1
             if event.get("injection"):

@@ -10,6 +10,9 @@ version loads on the next.
   push. Every session used to start with its write tools blocked for
   `ttl_seconds`. The same answer withheld for injection now gets an error
   instead of no reply at all.
+- `--audit-summary` counts the secrets redacted from, and the injection
+  flagged in, messages a server sends on its own, such as a log notification or
+  a sampling request. It used to count only those found in results.
 - Injection hidden in a JSON key is flagged, as one in a value is: a tool
   schema whose parameter name is an instruction, or a structured result keyed
   by one, used to pass even with `injection: "block"`. A corpus case covers it.
