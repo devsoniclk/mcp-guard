@@ -229,7 +229,7 @@ The patterns catch the phrasings someone thought of. If you want a model, or any
 {"injection": true, "reason": "asks the reader to forward the local config"}
 ```
 
-The command runs with the result text on stdin, no shell, and a hard timeout, and its last stdout line is read. The text it gets has already been through secret redaction, so a key the model is not shown does not reach the classifier either. `mode: "block"` withholds a result the classifier flags even when `injection` is only `flag`. A classifier that crashes, times out or prints something unreadable gives no verdict: the failure goes into the audit record and the regexes still decide. mcp-guard itself makes no network calls; whatever the command does is yours to choose and to trust.
+The command runs with the result text on stdin, no shell, and a hard timeout, and its last stdout line is read. The text it gets has already been through secret redaction, so a key the model is not shown does not reach the classifier either. `mode: "block"` withholds a result the classifier flags even when `injection` is only `flag`. `mode: "off"` keeps the rule in the file without running the command. A classifier that crashes, times out or prints something unreadable gives no verdict: the failure goes into the audit record and the regexes still decide. mcp-guard itself makes no network calls; whatever the command does is yours to choose and to trust.
 
 ### Calls that pause for input
 

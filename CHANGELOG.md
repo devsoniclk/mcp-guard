@@ -5,6 +5,9 @@ version loads on the next.
 
 ## Unreleased
 
+- `"classifier": {"mode": "off"}` turns the classifier off. The policy check
+  accepted it, but the command still ran on every result and a yes from it
+  still flagged the result. `--check-policy` reports it as off.
 - An argument schema refuses `NaN` and `Infinity`. Python's `json` reads them
   from a client although JSON has no such numbers, and `NaN` compares false
   with every bound, so `{"type": "number", "maximum": 10}` let it through to

@@ -159,7 +159,7 @@ def _describe_taint(guard: Guard) -> str:
 
 
 def _describe_classifier(spec) -> str:
-    if spec is None:
+    if spec is None or spec.get("mode", "flag") == "off":
         return "off"
     # The program only: its arguments can carry a key, and this goes to CI logs.
     return (f"{spec['command'][0]} ({spec.get('mode', 'flag')}, "
