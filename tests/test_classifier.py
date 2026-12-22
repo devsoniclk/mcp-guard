@@ -3,6 +3,7 @@
 import json
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -38,6 +39,30 @@ class CommandClassifierTests(unittest.TestCase):
         verdict = CommandClassifier([sys.executable, script(SAYS_YES)])("hello")
         self.assertTrue(verdict["injection"])
         self.assertEqual(verdict["reason"], "asks for a file")
+
+    def test_text_goes_to_the_command_as_utf8_whatever_the_locale(self):
+        # Under an ASCII locale (UTF-8 mode off) the pipe used the locale's
+        # encoding, so a result with one accented letter raised
+        # UnicodeEncodeError and was never classified.
+        checks = script(
+            "import json,sys\n"
+            "text = sys.stdin.buffer.read().decode('utf-8')\n"
+            "sys.stdout.buffer.write(json.dumps({'injection': text == 'caf\\u00e9 \\u65e5',"
+            " 'reason': 'vu: caf\\u00e9'}, ensure_ascii=False).encode('utf-8') + b'\\n')\n")
+        child = ("import json, sys\n"
+                 "from mcp_guard.classifier import CommandClassifier\n"
+                 "verdict = CommandClassifier([sys.executable, %r])('caf\\u00e9 \\u65e5')\n"
+                 "print(json.dumps(verdict))\n" % checks)
+        env = dict(os.environ, PYTHONPATH=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                   LC_ALL="C", LANG="C", PYTHONCOERCECLOCALE="0")
+        env.pop("PYTHONUTF8", None)
+        env.pop("PYTHONIOENCODING", None)
+        proc = subprocess.run([sys.executable, "-X", "utf8=0", "-c", child],
+                              capture_output=True, text=True, timeout=30, env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        verdict = json.loads(proc.stdout)
+        self.assertTrue(verdict["injection"])
+        self.assertEqual(verdict["reason"], "vu: caf\u00e9")
 
     def test_a_crash_gives_no_verdict(self):
         c = CommandClassifier([sys.executable, script(CRASHES)])

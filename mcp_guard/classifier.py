@@ -40,7 +40,12 @@ class CommandClassifier:
                 self.command,
                 input=(text or "")[:MAX_TEXT],
                 capture_output=True,
-                text=True,
+                # UTF-8, not the locale's encoding: under an ASCII locale or a
+                # Windows code page, any text outside it (an accent, CJK, the
+                # tag characters a hidden payload is written in) raised before
+                # the command saw it, and the result got no verdict.
+                encoding="utf-8",
+                errors="replace",
                 timeout=self.timeout,
             )
         except subprocess.TimeoutExpired:

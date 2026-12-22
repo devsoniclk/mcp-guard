@@ -5,6 +5,10 @@ version loads on the next.
 
 ## Unreleased
 
+- The classifier command is handed its text, and read back, as UTF-8 whatever
+  the locale. Under an ASCII locale or a Windows code page, a result with any
+  character outside it raised `UnicodeEncodeError` before the command ran, so
+  it got no verdict.
 - Over Streamable HTTP, a reply that is not HTTP at all (another service on
   the port) or a body cut short of its length is answered with a transport
   error. Both are raised by `http.client` as exceptions that are not
